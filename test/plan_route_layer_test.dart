@@ -1,3 +1,5 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:miriago/data/sample_pilgrimage_repository.dart';
@@ -98,5 +100,40 @@ void main() {
       route.segments.where((s) => s.kind == PlanRouteSegmentKind.betweenGroups),
       isEmpty,
     );
+  });
+
+  testWidgets('numbers show from zoom 16, only on points drawn alone', (
+    tester,
+  ) async {
+    final route = buildPlanRoute([
+      _group('a', [a1, a2]),
+    ], completedPointIds: const {});
+    Future<void> pump(double zoom, Set<String>? shown) => tester.pumpWidget(
+      MaterialApp(
+        key: UniqueKey(),
+        home: FlutterMap(
+          options: MapOptions(initialCenter: a1.position, initialZoom: zoom),
+          children: [
+            PlanRouteOrderLabels(
+              route: route,
+              markerSize: 38,
+              shownPointIds: shown,
+            ),
+          ],
+        ),
+      ),
+    );
+
+    await pump(15, null);
+    expect(find.text('1'), findsNothing);
+
+    await pump(16, null);
+    expect(find.text('1'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+
+    // a2 is hidden or inside a cluster.
+    await pump(16, {'a1'});
+    expect(find.text('1'), findsOneWidget);
+    expect(find.text('2'), findsNothing);
   });
 }

@@ -236,7 +236,12 @@ void main() {
 
     // The itinerary is on by default and can be hidden. Order numbers only
     // show from zoom 16 (this map opens at 15).
-    expect(find.byKey(const ValueKey('plan-route-lines')), findsOneWidget);
+    expect(
+      tester
+          .widget<PolylineLayer>(find.byKey(const ValueKey('plan-route-lines')))
+          .polylines,
+      isNotEmpty,
+    );
     expect(find.byKey(const ValueKey('plan-route-order-labels')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('map-layer-toggle-plan-route')));
     await tester.pump(const Duration(milliseconds: 300));

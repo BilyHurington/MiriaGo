@@ -1380,11 +1380,8 @@ class _PlanInlineMapState extends State<_PlanInlineMap> {
             [widget.group],
             completedPointIds: widget.completedPointIds,
             legLookup: RouteLegCache.instance.path,
-            // Matches this map's point markers.
-            colorAt: (_) => configuredMapRouteColor(
-              widget.settings,
-              dark: AppColors.isDark,
-            ),
+            // The colour of this map's point markers.
+            colorAt: (_) => MapColors.accent,
           )
         : null;
 

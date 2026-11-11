@@ -768,12 +768,6 @@ class AppDatabase extends _$AppDatabase {
           appSettingsEntries.importMapShowGroupAreas,
         );
       }
-      if (from < 51) {
-        await addColumnIfMissing(
-          appSettingsEntries,
-          appSettingsEntries.mapShowPlanRoute,
-        );
-      }
       if (from < 50) {
         await addColumnIfMissing(
           appSettingsEntries,
@@ -788,6 +782,12 @@ class AppDatabase extends _$AppDatabase {
         await addColumnIfMissing(
           appSettingsEntries,
           appSettingsEntries.recordCompareMode,
+        );
+      }
+      if (from < 51) {
+        await addColumnIfMissing(
+          appSettingsEntries,
+          appSettingsEntries.mapShowPlanRoute,
         );
       }
     }),

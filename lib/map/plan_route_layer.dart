@@ -48,12 +48,14 @@ class PlanRouteSegment {
 
 class PlanRouteStopLabel {
   const PlanRouteStopLabel({
+    required this.pointId,
     required this.position,
     required this.order,
     required this.color,
     required this.done,
   });
 
+  final String pointId;
   final LatLng position;
   final int order;
   final Color color;
@@ -137,6 +139,7 @@ PlanRoute buildPlanRoute(
       final done = completedPointIds.contains(point.id);
       labels.add(
         PlanRouteStopLabel(
+          pointId: point.id,
           position: point.position,
           order: stop + 1,
           color: color,
@@ -203,11 +206,16 @@ class PlanRouteOrderLabels extends StatelessWidget {
   const PlanRouteOrderLabels({
     required this.route,
     required this.markerSize,
+    this.shownPointIds,
     super.key,
   });
 
   final PlanRoute route;
   final double markerSize;
+
+  /// The points drawn as their own marker; others (hidden, or inside a
+  /// cluster) get no number. Null numbers every point.
+  final Set<String>? shownPointIds;
 
   static const badgeSize = 18.0;
 
@@ -223,14 +231,15 @@ class PlanRouteOrderLabels extends StatelessWidget {
       key: const ValueKey('plan-route-order-labels'),
       markers: [
         for (final label in route.labels)
-          Marker(
-            point: label.position,
-            width: badgeSize,
-            height: badgeSize,
-            alignment: Alignment(offset, offset),
-            // Taps go to the point marker underneath.
-            child: IgnorePointer(child: _OrderBadge(label: label)),
-          ),
+          if (shownPointIds?.contains(label.pointId) ?? true)
+            Marker(
+              point: label.position,
+              width: badgeSize,
+              height: badgeSize,
+              alignment: Alignment(offset, offset),
+              // Taps go to the point marker underneath.
+              child: IgnorePointer(child: _OrderBadge(label: label)),
+            ),
       ],
     );
   }

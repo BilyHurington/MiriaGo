@@ -825,7 +825,7 @@ class _PilgrimageMapScreenState extends State<PilgrimageMapScreen>
                       ),
                     );
                   }
-                  return MarkerLayer(
+                  final pointMarkers = MarkerLayer(
                     markers: [
                       for (final cluster in markerClusters)
                         if (cluster.isCluster)
@@ -911,17 +911,28 @@ class _PilgrimageMapScreenState extends State<PilgrimageMapScreen>
                         ),
                     ],
                   );
+                  if (planRoute == null) return pointMarkers;
+                  // Numbers go above the markers, and only on points drawn
+                  // on their own (not hidden or inside a cluster). Thumbnail
+                  // markers keep them on their small pin.
+                  return Stack(
+                    children: [
+                      pointMarkers,
+                      PlanRouteOrderLabels(
+                        route: planRoute,
+                        markerSize: scaledMapMarkerDimension(
+                          _showThumbnailMarkers ? 18 : 38,
+                          widget.settings.mapMarkerScale,
+                        ),
+                        shownPointIds: {
+                          for (final cluster in markerClusters)
+                            if (!cluster.isCluster) cluster.items.single.id,
+                        },
+                      ),
+                    ],
+                  );
                 },
               ),
-              // Thumbnail markers keep their numbers on the small pins.
-              if (planRoute != null)
-                PlanRouteOrderLabels(
-                  route: planRoute,
-                  markerSize: scaledMapMarkerDimension(
-                    _showThumbnailMarkers ? 24 : 38,
-                    widget.settings.mapMarkerScale,
-                  ),
-                ),
               configuredMapAttribution(widget.settings),
             ],
           ),
