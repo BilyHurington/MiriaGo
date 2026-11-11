@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:miriago/data/sample_pilgrimage_repository.dart';
@@ -102,81 +101,29 @@ void main() {
     );
   });
 
-  testWidgets('numbers show from zoom 16, only on points drawn alone', (
-    tester,
-  ) async {
-    final route = buildPlanRoute([
-      _group('a', [a1, a2]),
-    ], completedPointIds: const {});
-    Future<void> pump(double zoom, Set<String>? shown) => tester.pumpWidget(
-      MaterialApp(
-        key: UniqueKey(),
-        home: FlutterMap(
-          options: MapOptions(initialCenter: a1.position, initialZoom: zoom),
-          children: [
-            PlanRouteOrderLabels(
-              route: route,
-              markerSize: 38,
-              shownPointIds: shown,
-            ),
-          ],
-        ),
-      ),
-    );
-
-    await pump(15, null);
-    expect(find.text('1'), findsNothing);
-
-    await pump(16, null);
-    expect(find.text('1'), findsOneWidget);
-    expect(find.text('2'), findsOneWidget);
-
-    // a2 is hidden or inside a cluster.
-    await pump(16, {'a1'});
-    expect(find.text('1'), findsOneWidget);
-    expect(find.text('2'), findsNothing);
-  });
-
-  testWidgets('two-digit numbers fit and are white on any colour', (
-    tester,
-  ) async {
-    final points = [
-      for (var i = 0; i < 12; i += 1)
-        _point('p$i', 35 + i * 0.0004, 135 + (i.isEven ? 0 : 0.0004)),
-    ];
-    final route = buildPlanRoute(
-      [_group('a', points)],
-      completedPointIds: const {},
-      // A light colour, like the plan page's accent.
-      colorAt: (_) => const Color(0xFF7FD1C7),
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        home: FlutterMap(
-          options: MapOptions(
-            initialCenter: points[6].position,
-            initialZoom: 17,
-          ),
-          children: [PlanRouteOrderLabels(route: route, markerSize: 38)],
-        ),
-      ),
-    );
-    expect(tester.takeException(), isNull);
-    for (final number in ['10', '11', '12']) {
-      final text = tester.widget<Text>(find.text(number));
-      expect(text.style?.color, Colors.white);
-      // The number stays inside its badge.
-      final badge = tester.getRect(
-        find.ancestor(
-          of: find.text(number),
-          matching: find.byType(DecoratedBox),
+  testWidgets('order badges are white, two digits included', (tester) async {
+    for (final (order, fill) in [
+      (3, const Color(0xFF0F766E)),
+      (12, const Color(0xFF7FD1C7)),
+    ]) {
+      final label = PlanRouteStopLabel(
+        pointId: 'p$order',
+        position: a1.position,
+        order: order,
+        color: fill,
+        done: false,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Center(child: PlanRouteOrderBadge(label: label)),
         ),
       );
-      final label = tester.getRect(find.text(number));
-      expect(badge.contains(label.topLeft), isTrue);
+      expect(tester.takeException(), isNull);
+      final text = tester.widget<Text>(find.text('$order'));
+      expect(text.style?.color, Colors.white);
       expect(
-        badge.contains(label.bottomRight - const Offset(0.01, 0.01)),
-        isTrue,
+        tester.getSize(find.byKey(ValueKey('plan-route-order-p$order'))),
+        const Size.square(PlanRouteOrderBadge.size),
       );
     }
   });

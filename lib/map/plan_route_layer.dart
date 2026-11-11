@@ -202,49 +202,24 @@ class PlanRouteLayer extends StatelessWidget {
   }
 }
 
-/// A [PlanRoute]'s order numbers, once zoomed in far enough to tell points
-/// apart. Goes over the point markers, centred on their top-left corner, so
-/// a marker does not hide its number; [markerSize] is the markers' size on
-/// screen.
-class PlanRouteOrderLabels extends StatelessWidget {
-  const PlanRouteOrderLabels({
-    required this.route,
-    required this.markerSize,
-    this.shownPointIds,
-    super.key,
-  });
+/// A point's place in its group's order, drawn by the point's own marker
+/// at its top-left corner (or its thumbnail's), from
+/// [planRouteOrderLabelMinZoom]. Taps go to the marker.
+class PlanRouteOrderBadge extends StatelessWidget {
+  const PlanRouteOrderBadge({required this.label, super.key});
 
-  final PlanRoute route;
-  final double markerSize;
+  final PlanRouteStopLabel label;
 
-  /// The points drawn as their own marker; others (hidden, or inside a
-  /// cluster) get no number. Null numbers every point.
-  final Set<String>? shownPointIds;
-
-  static const badgeSize = 18.0;
+  static const size = 18.0;
 
   @override
   Widget build(BuildContext context) {
-    if (MapCamera.of(context).zoom < planRouteOrderLabelMinZoom) {
-      return const SizedBox.shrink();
-    }
-    // Alignment(-1, -1) puts the badge's bottom-right corner on the point;
-    // each further unit moves it by half its size.
-    final offset = -markerSize / badgeSize;
-    return MarkerLayer(
-      key: const ValueKey('plan-route-order-labels'),
-      markers: [
-        for (final label in route.labels)
-          if (shownPointIds?.contains(label.pointId) ?? true)
-            Marker(
-              point: label.position,
-              width: badgeSize,
-              height: badgeSize,
-              alignment: Alignment(offset, offset),
-              // Taps go to the point marker underneath.
-              child: IgnorePointer(child: _OrderBadge(label: label)),
-            ),
-      ],
+    return IgnorePointer(
+      child: SizedBox.square(
+        key: ValueKey('plan-route-order-${label.pointId}'),
+        dimension: size,
+        child: _OrderBadge(label: label),
+      ),
     );
   }
 }

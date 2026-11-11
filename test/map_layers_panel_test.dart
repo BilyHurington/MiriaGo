@@ -8,6 +8,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:miriago/app_theme.dart';
 import 'package:miriago/data/sample_pilgrimage_repository.dart';
 import 'package:miriago/map/map_layers_panel.dart';
+import 'package:miriago/map/plan_route_layer.dart';
 import 'package:miriago/map/map_location_tracker.dart';
 import 'package:miriago/map/pilgrimage_map_screen.dart';
 import 'package:miriago/plan/pilgrimage_models.dart';
@@ -242,7 +243,7 @@ void main() {
           .polylines,
       isNotEmpty,
     );
-    expect(find.byKey(const ValueKey('plan-route-order-labels')), findsNothing);
+    expect(find.byType(PlanRouteOrderBadge), findsNothing);
     await tester.tap(find.byKey(const ValueKey('map-layer-toggle-plan-route')));
     await tester.pump(const Duration(milliseconds: 300));
     expect(settings.mapShowPlanRoute, isFalse);

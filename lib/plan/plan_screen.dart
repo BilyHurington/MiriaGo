@@ -1502,14 +1502,6 @@ class _PlanInlineMapState extends State<_PlanInlineMap> {
                         ),
                     ],
                   ),
-                  if (planRoute != null)
-                    PlanRouteOrderLabels(
-                      route: planRoute,
-                      markerSize: scaledMapMarkerDimension(
-                        28,
-                        widget.settings.mapMarkerScale,
-                      ),
-                    ),
                   configuredMapAttribution(widget.settings),
                 ],
               ),

@@ -609,8 +609,12 @@ class _PilgrimageMapScreenState extends State<PilgrimageMapScreen>
     required PilgrimagePoint? selectedPoint,
     required Set<String> thumbnailPointIds,
     required List<PlanGroupBucket> groups,
+    PlanRouteStopLabel? orderLabel,
   }) {
     final isSelected = point.id == selectedPoint?.id;
+    final orderBadge = orderLabel == null
+        ? null
+        : PlanRouteOrderBadge(label: orderLabel);
     final showThumbnail =
         _showThumbnailMarkers &&
         (isSelected || thumbnailPointIds.contains(point.id));
@@ -646,11 +650,13 @@ class _PilgrimageMapScreenState extends State<PilgrimageMapScreen>
                     ? point.referenceImageUrl
                     : null,
                 imageSource: widget.settings.anitabiImageSource,
+                cornerBadge: orderBadge,
                 onTap: () => _selectPoint(point),
               )
             : _PointMarker(
                 selected: isSelected,
                 status: _controller.statusFor(point),
+                cornerBadge: orderBadge,
                 onTap: () => _selectPoint(point),
               ),
       ),
@@ -825,6 +831,16 @@ class _PilgrimageMapScreenState extends State<PilgrimageMapScreen>
                       ),
                     );
                   }
+                  // Each point drawn on its own shows its place in the
+                  // itinerary once zoomed in enough to tell points apart.
+                  final orderLabels =
+                      planRoute != null &&
+                          camera.zoom >= planRouteOrderLabelMinZoom
+                      ? {
+                          for (final label in planRoute.labels)
+                            label.pointId: label,
+                        }
+                      : const <String, PlanRouteStopLabel>{};
                   final pointMarkers = MarkerLayer(
                     markers: [
                       for (final cluster in markerClusters)
@@ -884,6 +900,7 @@ class _PilgrimageMapScreenState extends State<PilgrimageMapScreen>
                             selectedPoint: selectedPoint,
                             thumbnailPointIds: thumbnailPointIds,
                             groups: groups,
+                            orderLabel: orderLabels[cluster.items.single.id],
                           ),
                       if (_currentLocation != null)
                         Marker(
@@ -911,26 +928,7 @@ class _PilgrimageMapScreenState extends State<PilgrimageMapScreen>
                         ),
                     ],
                   );
-                  if (planRoute == null) return pointMarkers;
-                  // Numbers go above the markers, and only on points drawn
-                  // on their own (not hidden or inside a cluster). Thumbnail
-                  // markers keep them on their small pin.
-                  return Stack(
-                    children: [
-                      pointMarkers,
-                      PlanRouteOrderLabels(
-                        route: planRoute,
-                        markerSize: scaledMapMarkerDimension(
-                          _showThumbnailMarkers ? 18 : 38,
-                          widget.settings.mapMarkerScale,
-                        ),
-                        shownPointIds: {
-                          for (final cluster in markerClusters)
-                            if (!cluster.isCluster) cluster.items.single.id,
-                        },
-                      ),
-                    ],
-                  );
+                  return pointMarkers;
                 },
               ),
               configuredMapAttribution(widget.settings),
@@ -1145,11 +1143,15 @@ class _PointMarker extends StatelessWidget {
     required this.selected,
     required this.status,
     required this.onTap,
+    this.cornerBadge,
   });
 
   final bool selected;
   final VisitStatus status;
   final VoidCallback onTap;
+
+  /// Drawn over the button's top-left corner.
+  final Widget? cornerBadge;
 
   @override
   Widget build(BuildContext context) {
@@ -1162,7 +1164,7 @@ class _PointMarker extends StatelessWidget {
       VisitStatus.pending => (MapColors.surface, MapColors.accentDark),
     };
 
-    return IconButton(
+    final button = IconButton(
       tooltip: '巡礼点',
       onPressed: onTap,
       style: IconButton.styleFrom(
@@ -1179,6 +1181,23 @@ class _PointMarker extends StatelessWidget {
             : LucideIcons.mapPin,
         size: 24,
       ),
+    );
+    final badge = cornerBadge;
+    if (badge == null) return button;
+    // Centred just inside the button's rounded top-left corner.
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned.fill(child: button),
+        Positioned(
+          left: 3,
+          top: 3,
+          child: FractionalTranslation(
+            translation: const Offset(-0.5, -0.5),
+            child: badge,
+          ),
+        ),
+      ],
     );
   }
 }

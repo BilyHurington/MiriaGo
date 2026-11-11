@@ -15,6 +15,7 @@ class MapThumbnailMarker extends StatelessWidget {
     required this.imported,
     required this.onTap,
     this.showThumbnail = true,
+    this.cornerBadge,
     this.markerColor,
     this.imageLoadLimiter,
     this.localPath,
@@ -28,6 +29,9 @@ class MapThumbnailMarker extends StatelessWidget {
   final bool imported;
   final VoidCallback? onTap;
   final bool showThumbnail;
+
+  /// Drawn over the thumbnail's top-left corner (or the dot's).
+  final Widget? cornerBadge;
   final Color? markerColor;
   final ImageLoadLimiter? imageLoadLimiter;
   final String? localPath;
@@ -50,6 +54,14 @@ class MapThumbnailMarker extends StatelessWidget {
     final bubbleBottomOffset = markerHeight - 58;
     final dotTop = markerHeight - dotSize;
     final tailBottom = markerHeight - dotTop - 3;
+    // Where the badge's centre goes: the bubble's top-left corner, or the
+    // dot's.
+    final badgeCorner = showThumbnail
+        ? Offset(
+            (markerWidth - bubbleWidth) / 2,
+            markerHeight - bubbleBottomOffset - bubbleHeight,
+          )
+        : Offset((markerWidth - dotSize) / 2, markerHeight - 3 - dotSize);
 
     return Tooltip(
       message: tooltip,
@@ -61,6 +73,7 @@ class MapThumbnailMarker extends StatelessWidget {
           height: markerHeight,
           child: Stack(
             alignment: Alignment.bottomCenter,
+            clipBehavior: Clip.none,
             children: [
               if (showThumbnail) ...[
                 Positioned(
@@ -107,6 +120,15 @@ class MapThumbnailMarker extends StatelessWidget {
                   ),
                 ),
               ),
+              if (cornerBadge case final badge?)
+                Positioned(
+                  left: badgeCorner.dx,
+                  top: badgeCorner.dy,
+                  child: FractionalTranslation(
+                    translation: const Offset(-0.5, -0.5),
+                    child: badge,
+                  ),
+                ),
             ],
           ),
         ),

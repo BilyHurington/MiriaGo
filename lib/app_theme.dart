@@ -260,6 +260,9 @@ class AppTheme {
         backgroundColor: AppColors.background,
         foregroundColor: AppColors.textPrimary,
         elevation: 0,
+        // The bar keeps the page's colour when content scrolls under it.
+        scrolledUnderElevation: 0,
+        surfaceTintColor: Colors.transparent,
         toolbarHeight: AppTheme.appBarHeight,
         centerTitle: false,
         systemOverlayStyle: brightness == Brightness.dark
