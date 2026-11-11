@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -16,16 +17,29 @@ class _MemoryStore implements RouteLegStore {
   final bool supported;
   String? contents;
   var writes = 0;
+  Object? readError;
+
+  /// Held writes finish only when completed, in any order.
+  List<Completer<void>>? heldWrites;
 
   @override
   bool get isSupported => supported;
 
   @override
-  Future<String?> read() async => contents;
+  Future<String?> read() async {
+    if (readError case final error?) throw error;
+    return contents;
+  }
 
   @override
   Future<void> write(String value) async {
     writes++;
+    final held = heldWrites;
+    if (held != null) {
+      final gate = Completer<void>();
+      held.add(gate);
+      await gate.future;
+    }
     contents = value;
   }
 
@@ -47,6 +61,27 @@ PlanGroupBucket _group(String id, List<PilgrimagePoint> points) =>
 
 /// A Valhalla answer with one leg per consecutive pair: a straight shape
 /// with a midpoint, and one maneuver per leg.
+List<LatLng> _requestedStops(http.Request request) {
+  final body = jsonDecode(request.body) as Map<String, Object?>;
+  return [
+    for (final location in body['locations'] as List)
+      LatLng(
+        ((location as Map)['lat'] as num).toDouble(),
+        (location['lon'] as num).toDouble(),
+      ),
+  ];
+}
+
+CachedRouteLeg _leg(LatLng from, LatLng to, {DateTime? at}) => CachedRouteLeg(
+  from: from,
+  to: to,
+  shape: [from, to],
+  maneuvers: const [],
+  distanceKm: 0.2,
+  duration: const Duration(minutes: 2),
+  cachedAt: at ?? DateTime(2026),
+);
+
 String _valhallaAnswer(List<LatLng> stops) {
   final legs = [
     for (var index = 1; index < stops.length; index += 1)
@@ -109,7 +144,7 @@ void main() {
   test('long groups are split into overlapping requests', () {
     final stops = [for (var i = 0; i < 45; i += 1) LatLng(35 + i / 1000, 135)];
     final requests = routeLegRequests(stops);
-    expect(requests.map((r) => r.length), [20, 20, 7]);
+    expect(requests.map((r) => r.length), [10, 10, 10, 10, 9]);
     expect(requests[1].first, requests[0].last);
     final pairs = requests.expand(routeLegPairs).toList();
     expect(pairs, routeLegPairs(stops).toList());
@@ -155,15 +190,7 @@ void main() {
       client: MockClient((request) async {
         requests++;
         if (fail) return http.Response('busy', 503);
-        final body = jsonDecode(request.body) as Map<String, Object?>;
-        final stops = [
-          for (final location in body['locations'] as List)
-            LatLng(
-              ((location as Map)['lat'] as num).toDouble(),
-              (location['lon'] as num).toDouble(),
-            ),
-        ];
-        return http.Response(_valhallaAnswer(stops), 200);
+        return http.Response(_valhallaAnswer(_requestedStops(request)), 200);
       }),
     );
     final cache = RouteLegCache(storeOverride: _MemoryStore());
@@ -262,6 +289,7 @@ void main() {
 
     Future<RouteLegCache> cacheWith(List<CachedRouteLeg> legs) async {
       final cache = RouteLegCache(storeOverride: _MemoryStore());
+      await cache.ensureLoaded();
       await cache.putAll(legs);
       return cache;
     }
@@ -342,4 +370,213 @@ void main() {
       );
     });
   });
+
+  group('review fixes', () {
+    final many = [
+      for (var i = 0; i < 12; i += 1) _point('m$i', 35 + i / 1000, 135),
+    ];
+
+    test('requests stay within the public server\'s 10 stops', () async {
+      final sizes = <int>[];
+      final route = ValhallaRouteClient(
+        client: MockClient((request) async {
+          final stops = _requestedStops(request);
+          sizes.add(stops.length);
+          if (stops.length > 10) {
+            return http.Response(
+              '{"error_code":150,"error":"Exceeded max locations: 10"}',
+              400,
+            );
+          }
+          return http.Response(_valhallaAnswer(stops), 200);
+        }),
+      );
+      final cache = RouteLegCache(storeOverride: _MemoryStore());
+      final result = await cacheGroupRouteLegs(
+        groups: [_group('one', many)],
+        groupIndex: 0,
+        client: route,
+        baseUrl: 'https://valhalla.example',
+        cache: cache,
+        requestGap: Duration.zero,
+      );
+      expect(sizes, [10, 3]);
+      expect(result.complete, isTrue);
+      expect(result.cached, 11);
+    });
+
+    test('a rejected request is retried pair by pair', () async {
+      final unreachable = many[4].position;
+      final sizes = <int>[];
+      final route = ValhallaRouteClient(
+        client: MockClient((request) async {
+          final stops = _requestedStops(request);
+          sizes.add(stops.length);
+          if (stops.contains(unreachable)) {
+            return http.Response(
+              '{"error_code":171,"error":"No suitable edges near location"}',
+              400,
+            );
+          }
+          return http.Response(_valhallaAnswer(stops), 200);
+        }),
+      );
+      final cache = RouteLegCache(storeOverride: _MemoryStore());
+      final result = await cacheGroupRouteLegs(
+        groups: [_group('one', many)],
+        groupIndex: 0,
+        client: route,
+        baseUrl: 'https://valhalla.example',
+        cache: cache,
+        requestGap: Duration.zero,
+      );
+      // The first request fails, then its 9 pairs one by one, then the rest.
+      expect(sizes, [10, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3]);
+      expect(result.cached, 9);
+      expect(result.complete, isFalse);
+      expect(result.error, isA<ValhallaRouteException>());
+      expect(cache.leg(many[3].position, many[4].position), isNull);
+      expect(cache.leg(many[5].position, many[6].position), isNotNull);
+    });
+
+    test('caching stops when the service cannot be reached', () async {
+      var requests = 0;
+      final route = ValhallaRouteClient(
+        client: MockClient((_) async {
+          requests++;
+          return http.Response('slow down', 429);
+        }),
+      );
+      final result = await cacheGroupRouteLegs(
+        groups: [_group('one', many)],
+        groupIndex: 0,
+        client: route,
+        baseUrl: 'https://valhalla.example',
+        cache: RouteLegCache(storeOverride: _MemoryStore()),
+        requestGap: Duration.zero,
+      );
+      expect(requests, 1);
+      expect(result.cached, 0);
+      expect((result.error! as ValhallaRouteException).unreachable, isTrue);
+    });
+
+    test('writes are saved in order with the latest legs', () async {
+      final store = _MemoryStore()..heldWrites = [];
+      final cache = RouteLegCache(storeOverride: store);
+      final first = cache.putAll([_leg(a.position, b.position)]);
+      final second = cache.putAll([_leg(b.position, c.position)]);
+      await pumpEventQueue();
+      // The second write waits for the first.
+      expect(store.heldWrites, hasLength(1));
+      store.heldWrites!.first.complete();
+      await pumpEventQueue();
+      expect(store.heldWrites, hasLength(2));
+      store.heldWrites!.last.complete();
+      await Future.wait([first, second]);
+      final reloaded = RouteLegCache(storeOverride: store..heldWrites = null);
+      await reloaded.ensureLoaded();
+      expect(reloaded.length, 2);
+    });
+
+    test('the oldest legs are dropped beyond the limit', () async {
+      final store = _MemoryStore();
+      final cache = RouteLegCache(storeOverride: store, maxLegs: 2);
+      await cache.putAll([
+        _leg(a.position, b.position, at: DateTime(2026, 1, 2)),
+        _leg(b.position, c.position, at: DateTime(2026, 1, 1)),
+      ]);
+      await cache.putAll([
+        _leg(c.position, d.position, at: DateTime(2026, 1, 3)),
+      ]);
+      expect(cache.length, 2);
+      expect(cache.leg(b.position, c.position), isNull);
+      expect(cache.leg(a.position, b.position), isNotNull);
+    });
+
+    test('a file of another version is discarded', () async {
+      final store = _MemoryStore()
+        ..contents = jsonEncode({
+          'version': 99,
+          'legs': [_leg(a.position, b.position).toJson()],
+        });
+      final cache = RouteLegCache(storeOverride: store);
+      await cache.ensureLoaded();
+      expect(cache.isLoaded, isTrue);
+      expect(cache.length, 0);
+    });
+
+    test('an unreadable file is kept, and read again later', () async {
+      final store = _MemoryStore()
+        ..contents = 'kept'
+        ..readError = const FileSystemLikeException();
+      final cache = RouteLegCache(storeOverride: store);
+      await cache.ensureLoaded();
+      expect(cache.isLoaded, isFalse);
+      await expectLater(
+        cache.putAll([_leg(a.position, b.position)]),
+        throwsStateError,
+      );
+      expect(store.contents, 'kept');
+
+      store
+        ..readError = null
+        ..contents = jsonEncode({
+          'version': 1,
+          'legs': [_leg(a.position, b.position).toJson()],
+        });
+      await cache.ensureLoaded();
+      expect(cache.isLoaded, isTrue);
+      expect(cache.length, 1);
+    });
+
+    test('a route without one leg per pair is rejected', () {
+      final route = NavigationRoute(
+        shape: [a.position, b.position],
+        maneuvers: const [],
+        distanceKm: 0.2,
+        duration: const Duration(minutes: 2),
+      );
+      expect(
+        () => legsFromRoute(route, [a.position, b.position, c.position]),
+        throwsFormatException,
+      );
+    });
+
+    test('maneuvers survive a save and load', () async {
+      final store = _MemoryStore();
+      const maneuver = NavigationManeuver(
+        type: 10,
+        instruction: '右转',
+        distanceKm: 0.125,
+        beginShapeIndex: 0,
+        endShapeIndex: 1,
+      );
+      await RouteLegCache(storeOverride: store).putAll([
+        CachedRouteLeg(
+          from: a.position,
+          to: b.position,
+          shape: [a.position, b.position],
+          maneuvers: const [maneuver],
+          distanceKm: 0.2,
+          duration: const Duration(minutes: 3),
+          cachedAt: DateTime.utc(2026, 5, 1),
+        ),
+      ]);
+      final reloaded = RouteLegCache(storeOverride: store);
+      await reloaded.ensureLoaded();
+      final leg = reloaded.leg(a.position, b.position)!;
+      final loaded = leg.maneuvers.single;
+      expect(loaded.type, maneuver.type);
+      expect(loaded.instruction, maneuver.instruction);
+      expect(loaded.distanceKm, maneuver.distanceKm);
+      expect(loaded.beginShapeIndex, 0);
+      expect(loaded.endShapeIndex, 1);
+      expect(leg.cachedAt, DateTime.utc(2026, 5, 1));
+      expect(leg.duration, const Duration(minutes: 3));
+    });
+  });
+}
+
+class FileSystemLikeException implements Exception {
+  const FileSystemLikeException();
 }

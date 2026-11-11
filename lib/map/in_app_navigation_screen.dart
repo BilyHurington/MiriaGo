@@ -604,9 +604,10 @@ class _InAppNavigationScreenState extends State<InAppNavigationScreen>
         baseUrl: widget.settings.valhallaBaseUrl,
         locations: [from, ...stops],
       );
-    } on Object {
-      // No routing service: walk the cached legs, if any; otherwise keep the
-      // previous route visible, and another location update may retry later.
+    } on Object catch (error) {
+      // Keep the previous route visible; another location update may retry
+      // later. Without a routing service, walk the cached legs instead.
+      if (error is! ValhallaRouteException || !error.unreachable) return;
       final cache = widget.routeLegCache ?? RouteLegCache.instance;
       if (!cache.isLoaded) {
         // Usually loaded by the confirm screen; a later retry can use it.

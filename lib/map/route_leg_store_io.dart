@@ -21,7 +21,9 @@ Future<String?> readRouteLegs() async {
 Future<void> writeRouteLegs(String contents) async {
   final file = await _file();
   await file.parent.create(recursive: true);
-  final temporary = File('${file.path}.tmp');
+  final temporary = File(
+    '${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp',
+  );
   await temporary.writeAsString(contents, flush: true);
   await temporary.rename(file.path);
 }

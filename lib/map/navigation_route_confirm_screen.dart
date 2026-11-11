@@ -189,10 +189,11 @@ class _NavigationRouteConfirmScreenState
       return;
     } on Object catch (error) {
       if (!mounted || requestToken != _requestToken) return;
-      // No routing service (offline, or it failed): walk the cached legs.
-      final offline = start == null || error is! ValhallaRouteException
-          ? null
-          : await _offlineRoute(start, stops);
+      // The routing service cannot be reached: walk the cached legs.
+      final offline =
+          start != null && error is ValhallaRouteException && error.unreachable
+          ? await _offlineRoute(start, stops)
+          : null;
       if (!mounted || requestToken != _requestToken) return;
       setState(() {
         _loading = false;

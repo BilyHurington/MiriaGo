@@ -298,7 +298,7 @@ void main() {
                 settings: const AppSettings(),
                 groupName: '宇治站附近',
                 stops: const [point, lastPoint],
-                routeClient: _FailingRouteClient(),
+                routeClient: _FailingRouteClient(unreachable: true),
                 routeLegCache: cache,
                 locationResolver: () async => const LatLng(34.887, 135.805),
               ),
@@ -391,12 +391,16 @@ class _TestRouteClient extends ValhallaRouteClient {
 }
 
 class _FailingRouteClient extends ValhallaRouteClient {
+  _FailingRouteClient({this.unreachable = false});
+
+  final bool unreachable;
+
   @override
   Future<NavigationRoute> route({
     required String baseUrl,
     required List<LatLng> locations,
   }) async {
-    throw const ValhallaRouteException('测试路径服务不可用');
+    throw ValhallaRouteException('测试路径服务不可用', unreachable: unreachable);
   }
 }
 

@@ -1272,7 +1272,7 @@ class _OfflineRouteClient extends ValhallaRouteClient {
     required String baseUrl,
     required List<LatLng> locations,
   }) async {
-    throw const ValhallaRouteException('无法连接路径规划服务');
+    throw const ValhallaRouteException('无法连接路径规划服务', unreachable: true);
   }
 }
 

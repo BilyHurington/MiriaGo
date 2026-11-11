@@ -76,9 +76,13 @@ class NavigationManeuver {
 }
 
 class ValhallaRouteException implements Exception {
-  const ValhallaRouteException(this.message);
+  const ValhallaRouteException(this.message, {this.unreachable = false});
 
   final String message;
+
+  /// The service could not answer (no connection, timeout, rate limit or a
+  /// server error), as opposed to rejecting this route.
+  final bool unreachable;
 
   @override
   String toString() => message;
@@ -145,13 +149,16 @@ class ValhallaRouteClient {
           )
           .timeout(timeout);
     } on TimeoutException {
-      throw const ValhallaRouteException('路径规划服务响应超时，请稍后重试');
+      throw const ValhallaRouteException('路径规划服务响应超时，请稍后重试', unreachable: true);
     } on Object catch (error) {
-      throw ValhallaRouteException('无法连接路径规划服务：$error');
+      throw ValhallaRouteException('无法连接路径规划服务：$error', unreachable: true);
     }
 
     if (response.statusCode == 429) {
-      throw const ValhallaRouteException('路径规划服务请求过于频繁，请稍后重试');
+      throw const ValhallaRouteException(
+        '路径规划服务请求过于频繁，请稍后重试',
+        unreachable: true,
+      );
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       final known = valhallaErrorMessage(response.body);
@@ -160,6 +167,7 @@ class ValhallaRouteClient {
             (response.statusCode >= 500
                 ? '路径规划服务暂时不可用（${response.statusCode}）'
                 : '无法规划这条步行路线（${response.statusCode}）'),
+        unreachable: response.statusCode >= 500,
       );
     }
 

@@ -108,13 +108,19 @@ String _coordinate(LatLng point) =>
     '${point.latitude.toStringAsFixed(5)},${point.longitude.toStringAsFixed(5)}';
 
 /// The legs Valhalla returned for consecutive [stops], one per pair.
+///
+/// Throws a [FormatException] when the route does not have one leg per pair.
 List<CachedRouteLeg> legsFromRoute(
   NavigationRoute route,
   List<LatLng> stops, {
   DateTime? now,
 }) {
   final legs = route.legs;
-  if (legs.length != stops.length - 1) return const [];
+  if (legs.length != stops.length - 1) {
+    throw FormatException(
+      'Expected ${stops.length - 1} route legs, got ${legs.length}',
+    );
+  }
   final cachedAt = now ?? DateTime.now();
   return [
     for (var index = 0; index < legs.length; index += 1)
@@ -182,9 +188,16 @@ List<LatLng> routeStopsForGroup(List<PlanGroupBucket> groups, int groupIndex) {
   return stops;
 }
 
+/// Most locations the public Valhalla server accepts in one request.
+const routeLegRequestMaxStops = 10;
+
 /// [stops] split into routing requests of at most [chunkSize] stops that
 /// overlap by one, so every consecutive pair is in exactly one request.
-List<List<LatLng>> routeLegRequests(List<LatLng> stops, {int chunkSize = 20}) {
+List<List<LatLng>> routeLegRequests(
+  List<LatLng> stops, {
+  int chunkSize = routeLegRequestMaxStops,
+}) {
+  assert(chunkSize >= 2, 'A request needs at least two stops');
   if (stops.length < 2) return const [];
   return [
     for (var start = 0; start < stops.length - 1; start += chunkSize - 1)
@@ -199,43 +212,71 @@ Iterable<(LatLng, LatLng)> routeLegPairs(List<LatLng> stops) sync* {
   }
 }
 
+/// Format of the stored file; a file of another version is discarded (its
+/// instructions may be worded by older rules).
+const _routeLegFileVersion = 1;
+
+/// Most legs kept; the oldest are dropped beyond it.
+const routeLegCacheMaxLegs = 3000;
+
+/// Above this many legs (or characters when reading), the file is encoded
+/// or decoded off the UI thread.
+const _backgroundCodecThreshold = 200;
+
 /// Cached walking legs, kept in one file in the app's storage. Only phones
 /// keep them: the desktop app is not taken along on a pilgrimage, so it
 /// neither stores nor offers them ([isSupported]).
 class RouteLegCache extends ChangeNotifier {
-  RouteLegCache({RouteLegStore? storeOverride})
-    : _store = storeOverride ?? const _DefaultRouteLegStore();
+  RouteLegCache({
+    RouteLegStore? storeOverride,
+    this.maxLegs = routeLegCacheMaxLegs,
+  }) : _store = storeOverride ?? const _DefaultRouteLegStore();
 
   static final instance = RouteLegCache();
 
   final RouteLegStore _store;
+  final int maxLegs;
   final _legs = <String, CachedRouteLeg>{};
   Future<void>? _loading;
   var _loaded = false;
+
+  /// Writes and deletes run one after another, in call order.
+  Future<void> _writing = Future.value();
 
   bool get isSupported => _store.isSupported;
   bool get isLoaded => _loaded;
   int get length => _legs.length;
 
-  /// Loads the stored legs once; later calls wait for the same load.
+  /// Loads the stored legs once; later calls wait for the same load. When
+  /// the file cannot be read (as opposed to being damaged), the cache stays
+  /// unloaded, refuses writes, and the next call tries again.
   Future<void> ensureLoaded() {
     if (_loaded || !isSupported) return Future.value();
     return _loading ??= () async {
       try {
-        final raw = await _store.read();
+        final String? raw;
+        try {
+          raw = await _store.read();
+        } on Object catch (error) {
+          debugPrint('Route leg cache could not be read: $error');
+          return;
+        }
         if (raw != null) {
-          final decoded = jsonDecode(raw);
-          for (final entry in (decoded as Map)['legs'] as List) {
-            final leg = CachedRouteLeg.tryParse(entry);
-            if (leg != null) _legs[routeLegKey(leg.from, leg.to)] = leg;
+          try {
+            final legs = raw.length > _backgroundCodecThreshold * 1000
+                ? await compute(_decodeRouteLegs, raw)
+                : _decodeRouteLegs(raw);
+            for (final leg in legs) {
+              _legs[routeLegKey(leg.from, leg.to)] = leg;
+            }
+          } on Object catch (error) {
+            debugPrint('Route leg cache was discarded: $error');
           }
         }
-      } on Object catch (error) {
-        debugPrint('Route leg cache could not be read: $error');
-      } finally {
         _loaded = true;
-        _loading = null;
         notifyListeners();
+      } finally {
+        _loading = null;
       }
     }();
   }
@@ -256,33 +297,93 @@ class RouteLegCache extends ChangeNotifier {
   bool hasAll(Iterable<(LatLng, LatLng)> pairs) =>
       pairs.every((pair) => _legs.containsKey(routeLegKey(pair.$1, pair.$2)));
 
+  /// Adds [legs] and saves the file. Throws when the stored file could not
+  /// be read (saving would replace it) or written.
   Future<void> putAll(Iterable<CachedRouteLeg> legs) async {
     if (!isSupported) return;
+    final added = legs.toList(growable: false);
+    if (added.isEmpty) return;
     await ensureLoaded();
-    for (final leg in legs) {
-      _legs[routeLegKey(leg.from, leg.to)] = leg;
+    if (!_loaded) {
+      throw StateError('Route leg cache could not be read');
     }
-    await _save();
-    notifyListeners();
+    for (final leg in added) {
+      final key = routeLegKey(leg.from, leg.to);
+      // Re-inserted, so the map's order stays oldest first.
+      _legs.remove(key);
+      _legs[key] = leg;
+    }
+    _evictOldest();
+    try {
+      await _enqueue(_save);
+    } finally {
+      notifyListeners();
+    }
   }
 
   Future<void> clear() async {
     if (!isSupported) return;
     await ensureLoaded();
     _legs.clear();
-    await _store.delete();
-    notifyListeners();
+    try {
+      await _enqueue(_store.delete);
+    } finally {
+      notifyListeners();
+    }
   }
 
   /// Approximate size on disk.
   Future<int> byteCount() => isSupported ? _store.byteCount() : Future.value(0);
 
-  Future<void> _save() => _store.write(
-    jsonEncode({
-      'version': 1,
-      'legs': [for (final leg in _legs.values) leg.toJson()],
-    }),
-  );
+  void _evictOldest() {
+    final excess = _legs.length - maxLegs;
+    if (excess <= 0) return;
+    final oldest =
+        (_legs.entries.toList()
+              ..sort((a, b) => a.value.cachedAt.compareTo(b.value.cachedAt)))
+            .take(excess)
+            .map((entry) => entry.key)
+            .toList(growable: false);
+    oldest.forEach(_legs.remove);
+  }
+
+  Future<void> _enqueue(Future<void> Function() action) {
+    final next = _writing.then((_) => action());
+    // A failed write must not block later ones.
+    _writing = next.catchError((Object _) {});
+    return next;
+  }
+
+  /// Encodes the legs as they are when the write starts, so queued writes
+  /// always store the latest state.
+  Future<void> _save() async {
+    final legs = _legs.values.toList(growable: false);
+    final contents = legs.length > _backgroundCodecThreshold
+        ? await compute(_encodeRouteLegs, legs)
+        : _encodeRouteLegs(legs);
+    await _store.write(contents);
+  }
+}
+
+String _encodeRouteLegs(List<CachedRouteLeg> legs) => jsonEncode({
+  'version': _routeLegFileVersion,
+  'legs': [for (final leg in legs) leg.toJson()],
+});
+
+/// Throws a [FormatException] for a file of another version; damaged legs
+/// are skipped.
+List<CachedRouteLeg> _decodeRouteLegs(String raw) {
+  final decoded = jsonDecode(raw);
+  if (decoded is! Map || decoded['version'] != _routeLegFileVersion) {
+    throw const FormatException('Unknown route leg file version');
+  }
+  final legs = [
+    for (final entry in decoded['legs'] as List)
+      ?CachedRouteLeg.tryParse(entry),
+  ];
+  // Oldest first, matching how [RouteLegCache] orders its map.
+  legs.sort((a, b) => a.cachedAt.compareTo(b.cachedAt));
+  return legs;
 }
 
 /// Where [RouteLegCache] keeps its file; replaced in tests.
@@ -359,8 +460,12 @@ class GroupRouteCacheResult {
 }
 
 /// Fetches and caches the walking legs of one group (see
-/// [routeStopsForGroup]). Requests run one after another, and pairs already
-/// cached are not requested again, so a retry only fetches what is missing.
+/// [routeStopsForGroup]). Requests run one after another, [requestGap]
+/// apart, and pairs already cached are not requested again, so a retry only
+/// fetches what is missing. A request the service rejects (a stop it cannot
+/// reach, or too many stops for a self-hosted server) is retried pair by
+/// pair, so the other legs are still cached; when the service cannot be
+/// reached, caching stops.
 Future<GroupRouteCacheResult> cacheGroupRouteLegs({
   required List<PlanGroupBucket> groups,
   required int groupIndex,
@@ -368,6 +473,7 @@ Future<GroupRouteCacheResult> cacheGroupRouteLegs({
   required String baseUrl,
   RouteLegCache? cache,
   bool Function()? isCancelled,
+  Duration requestGap = const Duration(milliseconds: 300),
 }) async {
   final legCache = cache ?? RouteLegCache.instance;
   await legCache.ensureLoaded();
@@ -377,15 +483,45 @@ Future<GroupRouteCacheResult> cacheGroupRouteLegs({
     return GroupRouteCacheResult(requested: pairs.length, cached: 0);
   }
   Object? error;
-  for (final request in routeLegRequests(stops)) {
-    if (isCancelled?.call() ?? false) break;
-    if (legCache.hasAll(routeLegPairs(request))) continue;
+  var requested = false;
+  bool cancelled() => isCancelled?.call() ?? false;
+
+  /// False when caching should stop.
+  Future<bool> fetch(List<LatLng> request) async {
+    if (requested && requestGap > Duration.zero) {
+      await Future<void>.delayed(requestGap);
+    }
+    requested = true;
     try {
       final route = await client.route(baseUrl: baseUrl, locations: request);
       await legCache.putAll(legsFromRoute(route, request));
+      return true;
+    } on ValhallaRouteException catch (caught) {
+      if (caught.unreachable) {
+        error = caught;
+        return false;
+      }
+      if (request.length > 2) {
+        for (final (from, to) in routeLegPairs(request)) {
+          if (cancelled()) return false;
+          if (legCache.leg(from, to) != null) continue;
+          if (!await fetch([from, to])) return false;
+        }
+      } else {
+        error ??= caught;
+      }
+      return true;
     } on Object catch (caught) {
+      // A malformed answer, or the cache cannot be saved.
       error ??= caught;
+      return caught is FormatException;
     }
+  }
+
+  for (final request in routeLegRequests(stops)) {
+    if (cancelled()) break;
+    if (legCache.hasAll(routeLegPairs(request))) continue;
+    if (!await fetch(request)) break;
   }
   final cached = pairs
       .where((pair) => legCache.leg(pair.$1, pair.$2) != null)

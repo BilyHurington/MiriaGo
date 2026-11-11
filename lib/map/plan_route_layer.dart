@@ -100,7 +100,11 @@ PlanRoute buildPlanRoute(
       kind: kind,
       from: from,
       to: to,
-      points: followsStreets ? path : [from, to],
+      // The service snaps the ends onto the street; join them to the
+      // markers.
+      points: followsStreets
+          ? [if (path.first != from) from, ...path, if (path.last != to) to]
+          : [from, to],
       followsStreets: followsStreets,
       done: done,
       color: color,
