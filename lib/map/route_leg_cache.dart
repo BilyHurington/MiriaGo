@@ -1,0 +1,390 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:latlong2/latlong.dart';
+
+import '../plan/plan_group_utils.dart';
+import 'plan_route_layer.dart';
+import 'route_leg_store_stub.dart'
+    if (dart.library.io) 'route_leg_store_io.dart'
+    as store;
+import 'valhalla_route_client.dart';
+
+/// The walking path between two consecutive stops, kept so the itinerary
+/// and navigation work without a network connection.
+@immutable
+class CachedRouteLeg {
+  const CachedRouteLeg({
+    required this.from,
+    required this.to,
+    required this.shape,
+    required this.maneuvers,
+    required this.distanceKm,
+    required this.duration,
+    required this.cachedAt,
+  });
+
+  final LatLng from;
+  final LatLng to;
+  final List<LatLng> shape;
+
+  /// Shape indexes are relative to [shape].
+  final List<NavigationManeuver> maneuvers;
+  final double distanceKm;
+  final Duration duration;
+  final DateTime cachedAt;
+
+  /// A one-leg route for navigation.
+  NavigationRoute toRoute() => NavigationRoute(
+    shape: shape,
+    maneuvers: maneuvers,
+    distanceKm: distanceKm,
+    duration: duration,
+  );
+
+  Map<String, Object?> toJson() => {
+    'from': [from.latitude, from.longitude],
+    'to': [to.latitude, to.longitude],
+    'shape': encodePolyline6(shape),
+    'maneuvers': [
+      for (final maneuver in maneuvers)
+        {
+          'type': maneuver.type,
+          'instruction': maneuver.instruction,
+          'distanceKm': maneuver.distanceKm,
+          'begin': maneuver.beginShapeIndex,
+          'end': maneuver.endShapeIndex,
+        },
+    ],
+    'distanceKm': distanceKm,
+    'durationSeconds': duration.inSeconds,
+    'cachedAt': cachedAt.toUtc().toIso8601String(),
+  };
+
+  /// Null when [json] is not a valid leg (an older or damaged file).
+  static CachedRouteLeg? tryParse(Object? json) {
+    try {
+      if (json is! Map) return null;
+      LatLng point(Object? value) {
+        final list = value as List;
+        return LatLng((list[0] as num).toDouble(), (list[1] as num).toDouble());
+      }
+
+      final shape = decodePolyline6(json['shape'] as String);
+      if (shape.length < 2) return null;
+      final last = shape.length - 1;
+      return CachedRouteLeg(
+        from: point(json['from']),
+        to: point(json['to']),
+        shape: List.unmodifiable(shape),
+        maneuvers: List.unmodifiable([
+          for (final raw in json['maneuvers'] as List)
+            NavigationManeuver(
+              type: ((raw as Map)['type'] as num).toInt(),
+              instruction: raw['instruction'] as String,
+              distanceKm: (raw['distanceKm'] as num).toDouble(),
+              beginShapeIndex: (raw['begin'] as num).toInt().clamp(0, last),
+              endShapeIndex: (raw['end'] as num).toInt().clamp(0, last),
+            ),
+        ]),
+        distanceKm: (json['distanceKm'] as num).toDouble(),
+        duration: Duration(seconds: (json['durationSeconds'] as num).toInt()),
+        cachedAt: DateTime.parse(json['cachedAt'] as String),
+      );
+    } on Object {
+      return null;
+    }
+  }
+}
+
+/// Identifies a leg by its two ends, rounded to about a metre: a moved point
+/// or a reordered group simply asks for different legs, so a cached leg is
+/// never used for the wrong stops.
+String routeLegKey(LatLng from, LatLng to) =>
+    '${_coordinate(from)}>${_coordinate(to)}';
+
+String _coordinate(LatLng point) =>
+    '${point.latitude.toStringAsFixed(5)},${point.longitude.toStringAsFixed(5)}';
+
+/// The legs Valhalla returned for consecutive [stops], one per pair.
+List<CachedRouteLeg> legsFromRoute(
+  NavigationRoute route,
+  List<LatLng> stops, {
+  DateTime? now,
+}) {
+  final legs = route.legs;
+  if (legs.length != stops.length - 1) return const [];
+  final cachedAt = now ?? DateTime.now();
+  return [
+    for (var index = 0; index < legs.length; index += 1)
+      _legFrom(route, legs[index], stops[index], stops[index + 1], cachedAt),
+  ];
+}
+
+CachedRouteLeg _legFrom(
+  NavigationRoute route,
+  NavigationLeg leg,
+  LatLng from,
+  LatLng to,
+  DateTime cachedAt,
+) {
+  final start = leg.startShapeIndex;
+  final end = leg.endShapeIndex.clamp(start, route.shape.length - 1);
+  final shape = route.shape.sublist(start, end + 1);
+  final last = shape.length - 1;
+  return CachedRouteLeg(
+    from: from,
+    to: to,
+    shape: List.unmodifiable(shape.length >= 2 ? shape : [from, to]),
+    maneuvers: List.unmodifiable([
+      for (final maneuver in route.maneuvers.sublist(
+        leg.firstManeuverIndex,
+        leg.endManeuverIndex,
+      ))
+        NavigationManeuver(
+          type: maneuver.type,
+          instruction: maneuver.instruction,
+          distanceKm: maneuver.distanceKm,
+          beginShapeIndex: (maneuver.beginShapeIndex - start).clamp(0, last),
+          endShapeIndex: (maneuver.endShapeIndex - start).clamp(0, last),
+        ),
+    ]),
+    distanceKm: leg.distanceKm,
+    duration: leg.duration,
+    cachedAt: cachedAt,
+  );
+}
+
+/// The stops of a group's walking route in plan order, preceded by the
+/// previous group's last point when the map joins the two groups (within
+/// [planRouteGroupGapMeters]). Ungrouped points have no order.
+List<LatLng> routeStopsForGroup(List<PlanGroupBucket> groups, int groupIndex) {
+  final group = groups[groupIndex];
+  if (group.isUngrouped) return const [];
+  final stops = [
+    for (final point in group.points)
+      if (point.hasCoordinate) point.position,
+  ];
+  if (stops.isEmpty) return const [];
+  for (var index = groupIndex - 1; index >= 0; index -= 1) {
+    final previous = groups[index];
+    if (previous.isUngrouped) continue;
+    final positioned = previous.points.where((point) => point.hasCoordinate);
+    if (positioned.isEmpty) continue;
+    final end = positioned.last.position;
+    if (const Distance().as(LengthUnit.Meter, end, stops.first) <=
+        planRouteGroupGapMeters) {
+      stops.insert(0, end);
+    }
+    break;
+  }
+  return stops;
+}
+
+/// [stops] split into routing requests of at most [chunkSize] stops that
+/// overlap by one, so every consecutive pair is in exactly one request.
+List<List<LatLng>> routeLegRequests(List<LatLng> stops, {int chunkSize = 20}) {
+  if (stops.length < 2) return const [];
+  return [
+    for (var start = 0; start < stops.length - 1; start += chunkSize - 1)
+      stops.sublist(start, (start + chunkSize).clamp(0, stops.length)),
+  ];
+}
+
+/// Consecutive pairs of [stops].
+Iterable<(LatLng, LatLng)> routeLegPairs(List<LatLng> stops) sync* {
+  for (var index = 1; index < stops.length; index += 1) {
+    yield (stops[index - 1], stops[index]);
+  }
+}
+
+/// Cached walking legs, kept in one file in the app's storage. Only phones
+/// keep them: the desktop app is not taken along on a pilgrimage, so it
+/// neither stores nor offers them ([isSupported]).
+class RouteLegCache extends ChangeNotifier {
+  RouteLegCache({RouteLegStore? storeOverride})
+    : _store = storeOverride ?? const _DefaultRouteLegStore();
+
+  static final instance = RouteLegCache();
+
+  final RouteLegStore _store;
+  final _legs = <String, CachedRouteLeg>{};
+  Future<void>? _loading;
+  var _loaded = false;
+
+  bool get isSupported => _store.isSupported;
+  bool get isLoaded => _loaded;
+  int get length => _legs.length;
+
+  /// Loads the stored legs once; later calls wait for the same load.
+  Future<void> ensureLoaded() {
+    if (_loaded || !isSupported) return Future.value();
+    return _loading ??= () async {
+      try {
+        final raw = await _store.read();
+        if (raw != null) {
+          final decoded = jsonDecode(raw);
+          for (final entry in (decoded as Map)['legs'] as List) {
+            final leg = CachedRouteLeg.tryParse(entry);
+            if (leg != null) _legs[routeLegKey(leg.from, leg.to)] = leg;
+          }
+        }
+      } on Object catch (error) {
+        debugPrint('Route leg cache could not be read: $error');
+      } finally {
+        _loaded = true;
+        _loading = null;
+        notifyListeners();
+      }
+    }();
+  }
+
+  CachedRouteLeg? leg(LatLng from, LatLng to) => _legs[routeLegKey(from, to)];
+
+  /// The walking path for [PlanRouteLegLookup].
+  List<LatLng>? path(LatLng from, LatLng to) => leg(from, to)?.shape;
+
+  bool hasAll(Iterable<(LatLng, LatLng)> pairs) =>
+      pairs.every((pair) => _legs.containsKey(routeLegKey(pair.$1, pair.$2)));
+
+  Future<void> putAll(Iterable<CachedRouteLeg> legs) async {
+    if (!isSupported) return;
+    await ensureLoaded();
+    for (final leg in legs) {
+      _legs[routeLegKey(leg.from, leg.to)] = leg;
+    }
+    await _save();
+    notifyListeners();
+  }
+
+  Future<void> clear() async {
+    if (!isSupported) return;
+    await ensureLoaded();
+    _legs.clear();
+    await _store.delete();
+    notifyListeners();
+  }
+
+  /// Approximate size on disk.
+  Future<int> byteCount() => isSupported ? _store.byteCount() : Future.value(0);
+
+  Future<void> _save() => _store.write(
+    jsonEncode({
+      'version': 1,
+      'legs': [for (final leg in _legs.values) leg.toJson()],
+    }),
+  );
+}
+
+/// Where [RouteLegCache] keeps its file; replaced in tests.
+abstract interface class RouteLegStore {
+  bool get isSupported;
+  Future<String?> read();
+  Future<void> write(String contents);
+  Future<void> delete();
+  Future<int> byteCount();
+}
+
+class _DefaultRouteLegStore implements RouteLegStore {
+  const _DefaultRouteLegStore();
+
+  @override
+  bool get isSupported => store.routeLegStoreSupported;
+
+  @override
+  Future<String?> read() => store.readRouteLegs();
+
+  @override
+  Future<void> write(String contents) => store.writeRouteLegs(contents);
+
+  @override
+  Future<void> delete() => store.deleteRouteLegs();
+
+  @override
+  Future<int> byteCount() => store.routeLegsByteCount();
+}
+
+/// Polyline6, the format Valhalla returns shapes in.
+String encodePolyline6(List<LatLng> points) {
+  final buffer = StringBuffer();
+  var lastLat = 0;
+  var lastLng = 0;
+  void encode(int value) {
+    var current = value < 0 ? ~(value << 1) : value << 1;
+    while (current >= 0x20) {
+      buffer.writeCharCode((0x20 | (current & 0x1f)) + 63);
+      current >>= 5;
+    }
+    buffer.writeCharCode(current + 63);
+  }
+
+  for (final point in points) {
+    final lat = (point.latitude * 1e6).round();
+    final lng = (point.longitude * 1e6).round();
+    encode(lat - lastLat);
+    encode(lng - lastLng);
+    lastLat = lat;
+    lastLng = lng;
+  }
+  return buffer.toString();
+}
+
+/// What [cacheGroupRouteLegs] did.
+class GroupRouteCacheResult {
+  const GroupRouteCacheResult({
+    required this.requested,
+    required this.cached,
+    this.error,
+  });
+
+  /// Legs the group needs.
+  final int requested;
+
+  /// Legs now cached (including those that already were).
+  final int cached;
+
+  /// The first failure, if any request failed.
+  final Object? error;
+
+  bool get complete => error == null && cached >= requested;
+}
+
+/// Fetches and caches the walking legs of one group (see
+/// [routeStopsForGroup]). Requests run one after another, and pairs already
+/// cached are not requested again, so a retry only fetches what is missing.
+Future<GroupRouteCacheResult> cacheGroupRouteLegs({
+  required List<PlanGroupBucket> groups,
+  required int groupIndex,
+  required ValhallaRouteClient client,
+  required String baseUrl,
+  RouteLegCache? cache,
+  bool Function()? isCancelled,
+}) async {
+  final legCache = cache ?? RouteLegCache.instance;
+  await legCache.ensureLoaded();
+  final stops = routeStopsForGroup(groups, groupIndex);
+  final pairs = routeLegPairs(stops).toList(growable: false);
+  if (!legCache.isSupported || pairs.isEmpty) {
+    return GroupRouteCacheResult(requested: pairs.length, cached: 0);
+  }
+  Object? error;
+  for (final request in routeLegRequests(stops)) {
+    if (isCancelled?.call() ?? false) break;
+    if (legCache.hasAll(routeLegPairs(request))) continue;
+    try {
+      final route = await client.route(baseUrl: baseUrl, locations: request);
+      await legCache.putAll(legsFromRoute(route, request));
+    } on Object catch (caught) {
+      error ??= caught;
+    }
+  }
+  final cached = pairs
+      .where((pair) => legCache.leg(pair.$1, pair.$2) != null)
+      .length;
+  return GroupRouteCacheResult(
+    requested: pairs.length,
+    cached: cached,
+    error: error,
+  );
+}

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -18,6 +20,7 @@ import '../records/visit_record_detail_screen.dart';
 import '../map/map_marker_scale.dart';
 import '../map/map_tile_config.dart';
 import '../map/plan_route_layer.dart';
+import '../map/route_leg_cache.dart';
 import '../map/map_location_tracker.dart';
 import '../utils/selected_item_order.dart';
 import 'add_points_screen.dart';
@@ -1309,6 +1312,24 @@ class _PlanInlineMapState extends State<_PlanInlineMap> {
   final MapController _mapController = MapController();
 
   @override
+  void initState() {
+    super.initState();
+    // Cached walking paths replace the straight itinerary lines.
+    RouteLegCache.instance.addListener(_onRouteLegsChanged);
+    unawaited(RouteLegCache.instance.ensureLoaded());
+  }
+
+  void _onRouteLegsChanged() {
+    if (mounted && widget.settings.mapShowPlanRoute) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    RouteLegCache.instance.removeListener(_onRouteLegsChanged);
+    super.dispose();
+  }
+
+  @override
   void didUpdateWidget(covariant _PlanInlineMap oldWidget) {
     super.didUpdateWidget(oldWidget);
     final currentLocation = widget.currentLocation;
@@ -1358,6 +1379,7 @@ class _PlanInlineMapState extends State<_PlanInlineMap> {
         ? buildPlanRoute(
             [widget.group],
             completedPointIds: widget.completedPointIds,
+            legLookup: RouteLegCache.instance.path,
             // Matches this map's point markers.
             colorAt: (_) => configuredMapRouteColor(
               widget.settings,

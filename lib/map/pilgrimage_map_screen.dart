@@ -31,6 +31,7 @@ import 'navigation_route_confirm_screen.dart';
 import 'map_navigation_launcher.dart';
 import 'map_layers_panel.dart';
 import 'plan_route_layer.dart';
+import 'route_leg_cache.dart';
 import 'map_marker_clustering.dart';
 import 'map_tile_config.dart';
 import 'map_location_tracker.dart';
@@ -96,6 +97,13 @@ class _PilgrimageMapScreenState extends State<PilgrimageMapScreen>
   void initState() {
     super.initState();
     _locationTracker.addListener(_onLocationChanged);
+    // Cached walking paths replace the straight itinerary lines.
+    RouteLegCache.instance.addListener(_onRouteLegsChanged);
+    unawaited(RouteLegCache.instance.ensureLoaded());
+  }
+
+  void _onRouteLegsChanged() {
+    if (mounted && widget.settings.mapShowPlanRoute) setState(() {});
   }
 
   void _onLocationChanged() {
@@ -243,6 +251,7 @@ class _PilgrimageMapScreenState extends State<PilgrimageMapScreen>
   @override
   void dispose() {
     _locationTracker.removeListener(_onLocationChanged);
+    RouteLegCache.instance.removeListener(_onRouteLegsChanged);
     _locationTracker.dispose();
     _thumbnailBoundsDebounce?.cancel();
     _visibleBoundsNotifier.dispose();
@@ -692,6 +701,7 @@ class _PilgrimageMapScreenState extends State<PilgrimageMapScreen>
         ? buildPlanRoute(
             groups,
             completedPointIds: _controller.completedPointIds,
+            legLookup: RouteLegCache.instance.path,
           )
         : null;
     final overlapPoints = <PilgrimagePoint>[];
