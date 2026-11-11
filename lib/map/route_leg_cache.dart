@@ -249,6 +249,16 @@ class RouteLegCache extends ChangeNotifier {
   bool get isLoaded => _loaded;
   int get length => _legs.length;
 
+  /// Grows with every change, so dependants can tell when to recompute.
+  int get revision => _revision;
+  var _revision = 0;
+
+  @override
+  void notifyListeners() {
+    _revision += 1;
+    super.notifyListeners();
+  }
+
   /// Loads the stored legs once; later calls wait for the same load. When
   /// the file cannot be read (as opposed to being damaged), the cache stays
   /// unloaded, refuses writes, and the next call tries again.

@@ -42,18 +42,50 @@ class _FakeMapStore implements OfflineMapStore {
   _FakeMapStore({this.supported = true});
 
   final bool supported;
+
+  /// Listed from creation, like MapLibre's database.
   final maps = <OfflineGroupMap>[];
+  final completed = <int>{};
   final deleted = <int>[];
   var downloads = 0;
 
   /// When set, downloads wait for it before finishing.
   Completer<void>? hold;
 
+  /// When set, listing waits for it.
+  Completer<void>? listHold;
+
+  /// Downloads (by number, from 1) that fail.
+  final failingDownloads = <int>{};
+
+  /// Regions whose deletion throws.
+  final undeletable = <int>{};
+
   @override
   bool get isSupported => supported;
 
   @override
-  Future<List<OfflineGroupMap>> groupMaps() async => List.of(maps);
+  Future<List<OfflineGroupMap>> groupMaps() async {
+    final gate = listHold;
+    if (gate != null) await gate.future;
+    return [
+      for (final map in maps)
+        OfflineGroupMap(
+          regionId: map.regionId,
+          planId: map.planId,
+          groupId: map.groupId,
+          signature: map.signature,
+          styleUrl: map.styleUrl,
+          tileTemplate: map.tileTemplate,
+          complete: completed.contains(map.regionId),
+        ),
+    ];
+  }
+
+  void addCompleted(OfflineGroupMap map) {
+    maps.add(map);
+    completed.add(map.regionId);
+  }
 
   @override
   Stream<OfflineMapProgress> download({
@@ -63,7 +95,15 @@ class _FakeMapStore implements OfflineMapStore {
     required Map<String, Object?> metadata,
   }) async* {
     downloads++;
-    final id = 100 + downloads;
+    final number = downloads;
+    final id = 100 + number;
+    maps.add(
+      OfflineGroupMap.fromRegion(
+        id: id,
+        styleUrl: styleUrl,
+        metadata: metadata,
+      )!,
+    );
     yield OfflineMapProgress(
       loadedTiles: 0,
       totalTiles: 10,
@@ -73,13 +113,9 @@ class _FakeMapStore implements OfflineMapStore {
     );
     final gate = hold;
     if (gate != null) await gate.future;
-    maps.add(
-      OfflineGroupMap.fromRegion(
-        id: id,
-        styleUrl: styleUrl,
-        metadata: metadata,
-      )!,
-    );
+    if (failingDownloads.contains(number)) {
+      throw StateError('network');
+    }
     yield OfflineMapProgress(
       loadedTiles: 10,
       totalTiles: 10,
@@ -90,8 +126,13 @@ class _FakeMapStore implements OfflineMapStore {
   }
 
   @override
+  Future<void> markComplete(int regionId) async => completed.add(regionId);
+
+  @override
   Future<void> delete(int regionId) async {
+    if (undeletable.contains(regionId)) throw StateError('busy');
     deleted.add(regionId);
+    completed.remove(regionId);
     maps.removeWhere((map) => map.regionId == regionId);
   }
 }
@@ -187,6 +228,8 @@ OfflinePrepServices _services({
   required OfflineMapStore mapStore,
   ValhallaRouteClient? routeClient,
   AppSettings settings = const AppSettings(),
+  String? tileTemplate = 'v1/{z}/{x}/{y}.pbf',
+  Duration mapStallTimeout = const Duration(seconds: 90),
 }) => OfflinePrepServices(
   repository: SamplePilgrimageRepository(plans: [_plan]),
   settings: settings,
@@ -194,6 +237,8 @@ OfflinePrepServices _services({
   legCache: legCache,
   mapStore: mapStore,
   pixelDensity: 2,
+  tileTemplate: () async => tileTemplate,
+  mapStallTimeout: mapStallTimeout,
 );
 
 void main() {
@@ -250,7 +295,7 @@ void main() {
     var statuses = offlineStatusesFor(
       plan: _plan,
       legCache: legCache,
-      maps: mapStore.maps,
+      maps: await mapStore.groupMaps(),
       mapStyleUrl: offlineMapStyleUrl(services.settings),
       mapsSupported: true,
     );
@@ -266,7 +311,7 @@ void main() {
     statuses = offlineStatusesFor(
       plan: _plan,
       legCache: legCache,
-      maps: mapStore.maps,
+      maps: await mapStore.groupMaps(),
       mapStyleUrl: offlineMapStyleUrl(services.settings),
       mapsSupported: true,
     );
@@ -283,7 +328,7 @@ void main() {
   test('a moved group downloads again and replaces its old map', () async {
     final legCache = RouteLegCache(storeOverride: _MemoryLegStore());
     final mapStore = _FakeMapStore()
-      ..maps.add(
+      ..addCompleted(
         OfflineGroupMap.fromRegion(
           id: 7,
           styleUrl: offlineMapStyleUrl(const AppSettings())!,
@@ -298,7 +343,7 @@ void main() {
     final statuses = offlineStatusesFor(
       plan: _plan,
       legCache: legCache,
-      maps: mapStore.maps,
+      maps: await mapStore.groupMaps(),
       mapStyleUrl: offlineMapStyleUrl(const AppSettings()),
       mapsSupported: true,
     );
@@ -331,6 +376,182 @@ void main() {
     // The second group was never started.
     expect(mapStore.downloads, 1);
     expect(task.errors, isEmpty);
+  });
+
+  test('an unfinished download is not ready and is replaced', () async {
+    final legCache = RouteLegCache(storeOverride: _MemoryLegStore());
+    final mapStore = _FakeMapStore()..hold = Completer<void>();
+    final services = _services(legCache: legCache, mapStore: mapStore);
+    final task = OfflinePrepTask(planId: 'plan');
+    // The app is "closed" mid-download: the region stays, unfinished.
+    unawaited(task.prepare(['a'], services));
+    while (mapStore.downloads == 0) {
+      await pumpEventQueue();
+    }
+    var status = offlineStatusesFor(
+      plan: _plan,
+      legCache: legCache,
+      maps: await mapStore.groupMaps(),
+      mapStyleUrl: offlineMapStyleUrl(services.settings),
+      mapsSupported: true,
+    ).first;
+    expect(status.mapState, OfflineMapState.outdated);
+    expect(status.ready, isFalse);
+    task.cancel();
+    await task.finished;
+
+    // A leftover from an earlier run is removed before downloading again.
+    mapStore
+      ..hold = null
+      ..maps.add(
+        OfflineGroupMap.fromRegion(
+          id: 50,
+          styleUrl: offlineMapStyleUrl(services.settings)!,
+          metadata: OfflineGroupMap.metadata(
+            planId: 'plan',
+            groupId: 'a',
+            signature: offlineMapBoundsFor([
+              for (final point in _plan.points.take(3)) point.position,
+            ])!.signature,
+            downloadedAt: DateTime(2026),
+          ),
+        )!,
+      );
+    await task.prepare(['a'], services);
+    expect(mapStore.deleted, contains(50));
+    status = offlineStatusesFor(
+      plan: _plan,
+      legCache: legCache,
+      maps: await mapStore.groupMaps(),
+      mapStyleUrl: offlineMapStyleUrl(services.settings),
+      mapsSupported: true,
+    ).first;
+    expect(status.mapState, OfflineMapState.ready);
+  });
+
+  test('a map of older OpenFreeMap data needs downloading again', () async {
+    final legCache = RouteLegCache(storeOverride: _MemoryLegStore());
+    final mapStore = _FakeMapStore();
+    final task = OfflinePrepTask(planId: 'plan');
+    await task.prepare([
+      'a',
+    ], _services(legCache: legCache, mapStore: mapStore));
+    final maps = await mapStore.groupMaps();
+    final styleUrl = offlineMapStyleUrl(const AppSettings());
+    GroupOfflineStatus statusWith(String? template) => offlineStatusesFor(
+      plan: _plan,
+      legCache: legCache,
+      maps: maps,
+      mapStyleUrl: styleUrl,
+      mapsSupported: true,
+      currentTileTemplate: template,
+    ).first;
+    expect(statusWith('v1/{z}/{x}/{y}.pbf').mapState, OfflineMapState.ready);
+    // Offline: the version cannot be checked, the map is kept.
+    expect(statusWith(null).mapState, OfflineMapState.ready);
+    expect(statusWith('v2/{z}/{x}/{y}.pbf').mapState, OfflineMapState.outdated);
+
+    await task.prepare(
+      ['a'],
+      _services(
+        legCache: legCache,
+        mapStore: mapStore,
+        tileTemplate: 'v2/{z}/{x}/{y}.pbf',
+      ),
+    );
+    expect(mapStore.downloads, 2);
+    expect(mapStore.deleted, [101]);
+  });
+
+  test('stopping before the download starts downloads nothing', () async {
+    final legCache = RouteLegCache(storeOverride: _MemoryLegStore());
+    final mapStore = _FakeMapStore()..listHold = Completer<void>();
+    final task = OfflinePrepTask(planId: 'plan');
+    final done = task.prepare([
+      'a',
+    ], _services(legCache: legCache, mapStore: mapStore));
+    while (task.step != OfflinePrepStep.routes) {
+      await pumpEventQueue();
+    }
+    await pumpEventQueue();
+    task.cancel();
+    mapStore.listHold!.complete();
+    await done;
+    expect(mapStore.downloads, 0);
+    // Rows cannot queue more while stopping.
+    expect(task.isRunning, isFalse);
+  });
+
+  test('a failed download is retried once, then reported', () async {
+    final legCache = RouteLegCache(storeOverride: _MemoryLegStore());
+    final mapStore = _FakeMapStore()..failingDownloads.add(1);
+    final task = OfflinePrepTask(planId: 'plan');
+    final services = _services(legCache: legCache, mapStore: mapStore);
+    await task.prepare(['a'], services);
+    expect(mapStore.downloads, 2);
+    expect(mapStore.deleted, [101]);
+    expect(task.errors, isEmpty);
+
+    mapStore.failingDownloads.addAll({3, 4});
+    await task.prepare(['b'], services);
+    expect(task.errors['b'], contains('地图下载失败'));
+  });
+
+  test('a stalled download is given up', () async {
+    final legCache = RouteLegCache(storeOverride: _MemoryLegStore());
+    final mapStore = _FakeMapStore()..hold = Completer<void>();
+    final task = OfflinePrepTask(planId: 'plan');
+    await task.prepare(
+      ['a'],
+      _services(
+        legCache: legCache,
+        mapStore: mapStore,
+        mapStallTimeout: const Duration(milliseconds: 50),
+      ),
+    );
+    expect(task.errors['a'], contains('没有进展'));
+    expect(mapStore.deleted, [101, 102]);
+    expect(task.isRunning, isFalse);
+  });
+
+  test('an old map that cannot be deleted does not cost the new one', () async {
+    final legCache = RouteLegCache(storeOverride: _MemoryLegStore());
+    final mapStore = _FakeMapStore()
+      ..addCompleted(
+        OfflineGroupMap.fromRegion(
+          id: 7,
+          styleUrl: offlineMapStyleUrl(const AppSettings())!,
+          metadata: OfflineGroupMap.metadata(
+            planId: 'plan',
+            groupId: 'a',
+            signature: 'old',
+            downloadedAt: DateTime(2025),
+          ),
+        )!,
+      )
+      ..undeletable.add(7);
+    final task = OfflinePrepTask(planId: 'plan');
+    await task.prepare([
+      'a',
+    ], _services(legCache: legCache, mapStore: mapStore));
+    expect(task.errors, isEmpty);
+    expect(mapStore.completed, contains(101));
+    expect(mapStore.deleted, isEmpty);
+  });
+
+  test('screens pick up a newer plan once per change', () async {
+    final task = OfflinePrepTask(planId: 'plan');
+    final legCache = RouteLegCache(
+      storeOverride: _MemoryLegStore(supported: false),
+    );
+    final revision = task.planRevision;
+    await task.prepare(
+      ['a'],
+      _services(legCache: legCache, mapStore: _FakeMapStore(supported: false)),
+    );
+    // No images to cache in this plan: nothing new for screens.
+    expect(task.planRevision, revision);
+    expect(task.updatedPlan, isNull);
   });
 
   test('without route or map storage only images are prepared', () async {

@@ -2,11 +2,17 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:maplibre/maplibre.dart' as ml;
 
 import '../plan/pilgrimage_models.dart';
 import 'map_tile_config.dart';
+import 'offline_map_registry_stub.dart'
+    if (dart.library.io) 'offline_map_registry_io.dart'
+    as registry;
 
 /// Zoom levels downloaded for a group. OpenFreeMap's vector tiles stop at
 /// 14 and are drawn magnified beyond it, so 14 already has every street;
@@ -22,6 +28,34 @@ const offlineMapMaxTiles = 3000;
 
 /// Rough average size of an OpenFreeMap vector tile, for the estimate.
 const offlineMapEstimatedBytesPerTile = 60 * 1024;
+
+/// The TileJSON every OpenFreeMap style uses for its vector tiles.
+const openFreeMapTileJsonUrl = 'https://tiles.openfreemap.org/planet';
+
+/// The tile URL template OpenFreeMap currently serves, or null when it
+/// cannot be read (offline).
+///
+/// The template carries the weekly data version. Downloaded tiles are
+/// stored under the template of their day; once the map refreshes the
+/// TileJSON online, an older download is no longer found, so a group map
+/// with another template needs downloading again.
+Future<String?> fetchOpenFreeMapTileTemplate() async {
+  try {
+    final response = await http
+        .get(
+          Uri.parse(openFreeMapTileJsonUrl),
+          headers: const {'Accept': 'application/json'},
+        )
+        .timeout(const Duration(seconds: 4));
+    if (response.statusCode != 200) return null;
+    final tiles = (jsonDecode(response.body) as Map)['tiles'];
+    return tiles is List && tiles.isNotEmpty && tiles.first is String
+        ? tiles.first as String
+        : null;
+  } on Object {
+    return null;
+  }
+}
 
 /// The style downloaded for offline use, or null when the configured map
 /// cannot be stored: only OpenFreeMap styles are known to allow it.
@@ -125,6 +159,8 @@ class OfflineGroupMap {
     required this.signature,
     required this.styleUrl,
     this.downloadedAt,
+    this.tileTemplate,
+    this.complete = false,
   });
 
   final int regionId;
@@ -136,6 +172,13 @@ class OfflineGroupMap {
   final String styleUrl;
   final DateTime? downloadedAt;
 
+  /// [fetchOpenFreeMapTileTemplate] when downloaded, if known.
+  final String? tileTemplate;
+
+  /// The download finished (regions are listed from the moment they are
+  /// created).
+  final bool complete;
+
   static const _app = 'miriago';
 
   static Map<String, Object?> metadata({
@@ -143,12 +186,14 @@ class OfflineGroupMap {
     required String groupId,
     required String signature,
     required DateTime downloadedAt,
+    String? tileTemplate,
   }) => {
     'app': _app,
     'planId': planId,
     'groupId': groupId,
     'signature': signature,
     'downloadedAt': downloadedAt.toUtc().toIso8601String(),
+    'tileTemplate': ?tileTemplate,
   };
 
   /// Null for regions this app did not create as a group map.
@@ -156,6 +201,7 @@ class OfflineGroupMap {
     required int id,
     required String styleUrl,
     required Map<String, Object?> metadata,
+    bool complete = false,
   }) {
     if (metadata['app'] != _app) return null;
     final planId = metadata['planId'];
@@ -165,6 +211,7 @@ class OfflineGroupMap {
       return null;
     }
     final downloadedAt = metadata['downloadedAt'];
+    final tileTemplate = metadata['tileTemplate'];
     return OfflineGroupMap(
       regionId: id,
       planId: planId,
@@ -174,6 +221,8 @@ class OfflineGroupMap {
       downloadedAt: downloadedAt is String
           ? DateTime.tryParse(downloadedAt)
           : null,
+      tileTemplate: tileTemplate is String ? tileTemplate : null,
+      complete: complete,
     );
   }
 }
@@ -187,6 +236,7 @@ class OfflineMapProgress {
     required this.loadedBytes,
     required this.done,
     this.regionId,
+    this.precise = true,
   });
 
   final int loadedTiles;
@@ -195,8 +245,15 @@ class OfflineMapProgress {
   final bool done;
   final int? regionId;
 
-  double get fraction =>
-      totalTiles == 0 ? 0 : (loadedTiles / totalTiles).clamp(0.0, 1.0);
+  /// [totalTiles] is final; early on it is only a lower bound.
+  final bool precise;
+
+  /// Null while the total is not known yet.
+  double? get fraction => done
+      ? 1
+      : !precise || totalTiles == 0
+      ? null
+      : (loadedTiles / totalTiles).clamp(0.0, 1.0);
 }
 
 /// The phone's offline map database; replaced in tests.
@@ -209,6 +266,9 @@ abstract interface class OfflineMapStore {
     required double pixelDensity,
     required Map<String, Object?> metadata,
   });
+
+  /// Records that [regionId] finished downloading.
+  Future<void> markComplete(int regionId);
   Future<void> delete(int regionId);
 }
 
@@ -237,12 +297,14 @@ class MapLibreOfflineMapStore implements OfflineMapStore {
   Future<List<OfflineGroupMap>> groupMaps() async {
     if (!isSupported) return const [];
     final regions = await (await _offline).listOfflineRegions();
+    final completed = await registry.readCompletedOfflineRegions();
     return [
       for (final region in regions)
         ?OfflineGroupMap.fromRegion(
           id: region.id,
           styleUrl: region.styleUrl,
           metadata: region.metadata,
+          complete: completed.contains(region.id),
         ),
     ];
   }
@@ -255,9 +317,8 @@ class MapLibreOfflineMapStore implements OfflineMapStore {
     required Map<String, Object?> metadata,
   }) async* {
     final manager = await _offline;
-    // Large enough for any group accepted by [offlineMapMaxTiles], on top
-    // of the groups already stored.
-    manager.setOfflineTileCountLimit(amount: 100000);
+    // MapLibre's tile count limit only applies to mapbox:// tiles; the
+    // size of a group is limited by [offlineMapMaxTiles].
     yield* manager
         .downloadRegion(
           mapStyleUrl: styleUrl,
@@ -274,13 +335,26 @@ class MapLibreOfflineMapStore implements OfflineMapStore {
             loadedBytes: progress.loadedBytes,
             done: progress.downloadCompleted,
             regionId: progress.region.id,
+            precise: !progress.totalTilesEstimated,
           ),
         );
+  }
+
+  @override
+  Future<void> markComplete(int regionId) async {
+    final completed = await registry.readCompletedOfflineRegions();
+    if (completed.add(regionId)) {
+      await registry.writeCompletedOfflineRegions(completed);
+    }
   }
 
   @override
   Future<void> delete(int regionId) async {
     if (!isSupported) return;
     await (await _offline).deleteRegion(regionId: regionId);
+    final completed = await registry.readCompletedOfflineRegions();
+    if (completed.remove(regionId)) {
+      await registry.writeCompletedOfflineRegions(completed);
+    }
   }
 }

@@ -16,8 +16,12 @@ enum OfflineMapState {
   unsupported,
   missing,
 
-  /// Downloaded for points that have since moved, or another style.
+  /// Downloaded for points that have since moved, another style, or an
+  /// older version of the map data; or the download never finished.
   outdated,
+
+  /// The group spreads over too large an area to download.
+  tooLarge,
   ready,
 }
 
@@ -46,16 +50,19 @@ class GroupOfflineStatus {
   final OfflineMapBounds? bounds;
   final int tiles;
 
-  bool get mapTooLarge => tiles > offlineMapMaxTiles;
-
   int get estimatedMapBytes => tiles * offlineMapEstimatedBytesPerTile;
 
-  /// Everything this device can keep is kept.
+  /// Everything this device can keep is kept. A group too large for a map
+  /// download counts as ready once its images and routes are, so it does
+  /// not stay pending forever.
   bool get ready =>
       referencesMissing == 0 &&
       (!routesSupported || legsMissing == 0) &&
-      (mapState == OfflineMapState.unsupported ||
-          mapState == OfflineMapState.ready);
+      mapState != OfflineMapState.missing &&
+      mapState != OfflineMapState.outdated;
+
+  /// The group's map works offline too.
+  bool get hasOfflineMap => mapState == OfflineMapState.ready;
 }
 
 /// The status of each ordered group of [plan] (ungrouped points have no
@@ -66,6 +73,7 @@ List<GroupOfflineStatus> offlineStatusesFor({
   required List<OfflineGroupMap> maps,
   required String? mapStyleUrl,
   required bool mapsSupported,
+  String? currentTileTemplate,
 }) {
   final groups = planGroupBuckets(plan, const {});
   return [
@@ -78,6 +86,7 @@ List<GroupOfflineStatus> offlineStatusesFor({
           legCache: legCache,
           maps: maps,
           mapStyleUrl: mapsSupported ? mapStyleUrl : null,
+          currentTileTemplate: currentTileTemplate,
         ),
   ];
 }
@@ -89,6 +98,7 @@ GroupOfflineStatus _statusFor({
   required RouteLegCache legCache,
   required List<OfflineGroupMap> maps,
   required String? mapStyleUrl,
+  required String? currentTileTemplate,
 }) {
   final group = groups[index];
   final pairs = routeLegPairs(routeStopsForGroup(groups, index)).toList();
@@ -96,17 +106,24 @@ GroupOfflineStatus _statusFor({
     for (final point in group.points)
       if (point.hasCoordinate) point.position,
   ]);
+  final tiles = bounds == null ? 0 : offlineMapTileCount(bounds);
   final OfflineMapState mapState;
   if (mapStyleUrl == null || bounds == null) {
     mapState = OfflineMapState.unsupported;
+  } else if (tiles > offlineMapMaxTiles) {
+    mapState = OfflineMapState.tooLarge;
   } else {
     final stored = maps.where(
       (map) => map.planId == plan.id && map.groupId == group.id,
     );
     mapState =
         stored.any(
-          (map) =>
-              map.signature == bounds.signature && map.styleUrl == mapStyleUrl,
+          (map) => offlineGroupMapIsCurrent(
+            map,
+            bounds: bounds,
+            styleUrl: mapStyleUrl,
+            tileTemplate: currentTileTemplate,
+          ),
         )
         ? OfflineMapState.ready
         : stored.isEmpty
@@ -124,9 +141,24 @@ GroupOfflineStatus _statusFor({
         : 0,
     mapState: mapState,
     bounds: bounds,
-    tiles: bounds == null ? 0 : offlineMapTileCount(bounds),
+    tiles: tiles,
   );
 }
+
+/// [map] is a finished download of [bounds] in [styleUrl], of the current
+/// map data when [tileTemplate] (the current one) is known.
+bool offlineGroupMapIsCurrent(
+  OfflineGroupMap map, {
+  required OfflineMapBounds bounds,
+  required String styleUrl,
+  required String? tileTemplate,
+}) =>
+    map.complete &&
+    map.signature == bounds.signature &&
+    map.styleUrl == styleUrl &&
+    (tileTemplate == null ||
+        map.tileTemplate == null ||
+        map.tileTemplate == tileTemplate);
 
 enum OfflinePrepStep { references, routes, map }
 
@@ -139,6 +171,9 @@ class OfflinePrepServices {
     required this.legCache,
     required this.mapStore,
     required this.pixelDensity,
+    this.tileTemplate = fetchOpenFreeMapTileTemplate,
+    this.mapStallTimeout = const Duration(seconds: 90),
+    this.warmMapStyle,
   });
 
   final PilgrimageRepository repository;
@@ -147,17 +182,31 @@ class OfflinePrepServices {
   final RouteLegCache legCache;
   final OfflineMapStore mapStore;
   final double pixelDensity;
+
+  /// The current OpenFreeMap tile template (see
+  /// [fetchOpenFreeMapTileTemplate]).
+  final Future<String?> Function() tileTemplate;
+
+  /// A map download without progress for this long is given up.
+  final Duration mapStallTimeout;
+
+  /// Saves the localized map style for use without a connection.
+  final Future<void> Function(String styleUrl)? warmMapStyle;
 }
 
 /// Prepares groups of one plan for offline use, one group and one step at
 /// a time. Outlives the sheet that started it.
 class OfflinePrepTask extends ChangeNotifier {
   static final _tasks = Expando<Map<String, OfflinePrepTask>>();
+  static var _runningCount = 0;
 
   static OfflinePrepTask forPlan(Object repository, String planId) {
     final tasks = _tasks[repository] ??= {};
     return tasks.putIfAbsent(planId, () => OfflinePrepTask(planId: planId));
   }
+
+  /// Some plan is being prepared (deleting maps now would disturb it).
+  static bool get anyRunning => _runningCount > 0;
 
   OfflinePrepTask({required this.planId});
 
@@ -176,31 +225,36 @@ class OfflinePrepTask extends ChangeNotifier {
   /// Problems of the last run, per group.
   final errors = <String, String>{};
 
-  /// The plan with newly cached images, for open screens to pick up.
+  /// The plan with newly cached images, for open screens to pick up once:
+  /// [planRevision] grows each time it changes.
   PilgrimagePlan? updatedPlan;
+  var planRevision = 0;
 
   /// Group maps after the last change, for the sheet to refresh from.
   var mapsGeneration = 0;
 
   var _cancelled = false;
-  Completer<void>? _cancelSignal;
+  final _cancelSignals = <Completer<void>>{};
   Future<void> _finished = Future.value();
+  DateTime _lastProgressNotice = DateTime.fromMillisecondsSinceEpoch(0);
 
   bool get isCancelled => _cancelled;
   Future<void> get finished => _finished;
 
   void cancel() {
-    if (!isRunning) return;
+    if (!isRunning || _cancelled) return;
     _cancelled = true;
-    _cancelSignal?.complete();
-    _cancelSignal = null;
+    for (final signal in _cancelSignals) {
+      if (!signal.isCompleted) signal.complete();
+    }
     notifyListeners();
   }
 
   /// Prepares [groupIds] in order; a running task only adds them to the
-  /// queue.
+  /// queue. Ignored while stopping.
   Future<void> prepare(List<String> groupIds, OfflinePrepServices services) {
     if (isRunning) {
+      if (_cancelled) return _finished;
       queued = [
         ...queued,
         for (final id in groupIds)
@@ -212,7 +266,9 @@ class OfflinePrepTask extends ChangeNotifier {
     final done = Completer<void>();
     _finished = done.future;
     isRunning = true;
+    _runningCount += 1;
     _cancelled = false;
+    updatedPlan = null;
     queued = List.of(groupIds);
     for (final id in groupIds) {
       errors.remove(id);
@@ -234,11 +290,13 @@ class OfflinePrepTask extends ChangeNotifier {
           final problems = await _prepareGroup(id, services);
           if (problems.isNotEmpty) errors[id] = problems.join('；');
         } on Object catch (error) {
-          errors[id] = '准备失败：$error';
+          debugPrint('Offline preparation of $id failed: $error');
+          errors[id] = '准备失败，请重试';
         }
       }
     } finally {
       isRunning = false;
+      _runningCount -= 1;
       groupId = null;
       step = null;
       fraction = null;
@@ -247,9 +305,29 @@ class OfflinePrepTask extends ChangeNotifier {
     }
   }
 
+  /// Progress notices are limited to whole percents and a few per second;
+  /// every listener rebuilds on each.
   void _setStep(OfflinePrepStep value, [double? progress]) {
+    final now = DateTime.now();
+    final changed =
+        value != step ||
+        (progress == null) != (fraction == null) ||
+        (progress != null &&
+            fraction != null &&
+            (progress - fraction!).abs() >= 0.01 &&
+            now.difference(_lastProgressNotice) >=
+                const Duration(milliseconds: 200)) ||
+        progress == 1;
     step = value;
+    if (!changed) return;
     fraction = progress;
+    _lastProgressNotice = now;
+    notifyListeners();
+  }
+
+  void _planUpdated(PilgrimagePlan plan) {
+    updatedPlan = plan;
+    planRevision += 1;
     notifyListeners();
   }
 
@@ -282,10 +360,7 @@ class OfflinePrepTask extends ChangeNotifier {
       isCancelled: () => _cancelled,
       imageSource: services.settings.anitabiImageSource,
       maxConcurrent: services.settings.mapThumbnailConcurrentLoads,
-      onPlanUpdated: (updated) {
-        updatedPlan = updated;
-        notifyListeners();
-      },
+      onPlanUpdated: _planUpdated,
       onProgress: (progress) {
         images = progress;
         _setStep(
@@ -349,21 +424,94 @@ class OfflinePrepTask extends ChangeNotifier {
     required String groupId,
   }) async {
     final store = services.mapStore;
+    final template = await services.tileTemplate();
+    if (_cancelled) return null;
     final existing = (await store.groupMaps())
         .where((map) => map.planId == planId && map.groupId == groupId)
         .toList(growable: false);
+    if (_cancelled) return null;
     if (existing.any(
-      (map) => map.signature == bounds.signature && map.styleUrl == styleUrl,
+      (map) => offlineGroupMapIsCurrent(
+        map,
+        bounds: bounds,
+        styleUrl: styleUrl,
+        tileTemplate: template,
+      ),
     )) {
       return null;
     }
     if (offlineMapTileCount(bounds) > offlineMapMaxTiles) {
       return '片区范围过大，未下载地图';
     }
-    _setStep(OfflinePrepStep.map, 0);
-    final cancelSignal = _cancelSignal = Completer<void>();
-    final done = Completer<OfflineMapProgress?>();
+    // Downloads that never finished (stopped, or the app was closed).
+    for (final old in existing.where((map) => !map.complete)) {
+      await _deleteQuietly(store, old.regionId);
+    }
+    try {
+      await services.warmMapStyle?.call(styleUrl);
+    } on Object catch (error) {
+      debugPrint('Map style not saved for offline use: $error');
+    }
+
+    _setStep(OfflinePrepStep.map);
+    try {
+      String? problem;
+      // MapLibre reports some recoverable network errors as failures; the
+      // second try reuses what the first one stored.
+      for (var attempt = 0; attempt < 2 && !_cancelled; attempt += 1) {
+        final outcome = await _downloadOnce(
+          services: services,
+          styleUrl: styleUrl,
+          bounds: bounds,
+          groupId: groupId,
+          tileTemplate: template,
+        );
+        if (_cancelled) return null;
+        final regionId = outcome.regionId;
+        if (outcome.problem == null && regionId != null) {
+          try {
+            await store.markComplete(regionId);
+          } on Object catch (error) {
+            debugPrint('Offline map not recorded as complete: $error');
+            await _deleteQuietly(store, regionId);
+            return '地图下载状态无法保存';
+          }
+          // Replace older downloads of this group.
+          for (final old in existing.where((map) => map.complete)) {
+            await _deleteQuietly(store, old.regionId);
+          }
+          return null;
+        }
+        problem = outcome.problem;
+      }
+      return _cancelled ? null : problem;
+    } finally {
+      mapsGeneration += 1;
+      notifyListeners();
+    }
+  }
+
+  Future<({int? regionId, String? problem})> _downloadOnce({
+    required OfflinePrepServices services,
+    required String styleUrl,
+    required OfflineMapBounds bounds,
+    required String groupId,
+    required String? tileTemplate,
+  }) async {
+    final store = services.mapStore;
+    final cancelSignal = Completer<void>();
+    _cancelSignals.add(cancelSignal);
+    final done = Completer<String?>();
     int? regionId;
+    Timer? watchdog;
+    void armWatchdog() {
+      watchdog?.cancel();
+      watchdog = Timer(services.mapStallTimeout, () {
+        if (!done.isCompleted) done.complete('地图下载长时间没有进展，已停止');
+      });
+    }
+
+    armWatchdog();
     final subscription = store
         .download(
           styleUrl: styleUrl,
@@ -374,53 +522,52 @@ class OfflinePrepTask extends ChangeNotifier {
             groupId: groupId,
             signature: bounds.signature,
             downloadedAt: DateTime.now(),
+            tileTemplate: tileTemplate,
           ),
         )
         .listen(
           (progress) {
             regionId ??= progress.regionId;
+            armWatchdog();
             _setStep(OfflinePrepStep.map, progress.fraction);
-            if (progress.done && !done.isCompleted) done.complete(progress);
+            if (progress.done && !done.isCompleted) done.complete(null);
           },
           onError: (Object error) {
-            if (!done.isCompleted) done.completeError(error);
+            debugPrint('Offline map download failed: $error');
+            if (!done.isCompleted) done.complete('地图下载失败，请检查网络后重试');
           },
           onDone: () {
-            if (!done.isCompleted) done.complete(null);
+            if (!done.isCompleted) done.complete('地图下载未完成');
           },
         );
     unawaited(
       cancelSignal.future.then((_) {
-        if (!done.isCompleted) done.complete(null);
+        if (!done.isCompleted) done.complete('已停止');
       }),
     );
+    if (_cancelled && !cancelSignal.isCompleted) cancelSignal.complete();
+    final problem = await done.future;
+    watchdog?.cancel();
+    _cancelSignals.remove(cancelSignal);
+    // Not awaited: a download stuck without progress may never answer.
+    unawaited(subscription.cancel());
+    final id = regionId;
+    if (problem != null && id != null) {
+      // Stops the native download too.
+      await _deleteQuietly(store, id);
+    }
+    return (regionId: id, problem: problem);
+  }
+
+  static Future<void> _deleteQuietly(
+    OfflineMapStore store,
+    int regionId,
+  ) async {
     try {
-      final result = await done.future;
-      if (result == null) {
-        // Cancelled, or the download stopped before finishing.
-        if (regionId != null) await store.delete(regionId!);
-        return _cancelled ? null : '地图下载未完成';
-      }
-      // Replace older downloads of this group.
-      for (final old in existing) {
-        await store.delete(old.regionId);
-      }
-      return null;
+      await store.delete(regionId);
     } on Object catch (error) {
-      if (regionId != null) {
-        try {
-          await store.delete(regionId!);
-        } on Object {
-          // Left for the cleanup page.
-        }
-      }
-      return '地图下载失败：$error';
-    } finally {
-      // Not awaited: a download stuck without progress may never answer.
-      unawaited(subscription.cancel());
-      if (identical(_cancelSignal, cancelSignal)) _cancelSignal = null;
-      mapsGeneration += 1;
-      notifyListeners();
+      // Left for the cleanup page.
+      debugPrint('Offline map $regionId not deleted: $error');
     }
   }
 }

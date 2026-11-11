@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app_theme.dart';
 import '../map/offline_map_regions.dart';
 import '../map/route_leg_cache.dart';
+import '../plan/offline_prep.dart';
 import '../widgets/confirm_action_dialog.dart';
 
 /// Cached walking routes and downloaded group maps, with a way to remove
@@ -63,6 +64,8 @@ class _OfflineDataCleanupCardState extends State<OfflineDataCleanupCard> {
     setState(() => _busy = true);
     try {
       await _legs.clear();
+    } on Object catch (error) {
+      _failed('步行路线缓存清除失败', error);
     } finally {
       if (mounted) setState(() => _busy = false);
       await _refresh();
@@ -84,15 +87,27 @@ class _OfflineDataCleanupCardState extends State<OfflineDataCleanupCard> {
       for (final map in maps) {
         await _maps.delete(map.regionId);
       }
+    } on Object catch (error) {
+      _failed('部分离线地图删除失败', error);
     } finally {
       if (mounted) setState(() => _busy = false);
       await _refresh();
     }
   }
 
+  void _failed(String message, Object error) {
+    debugPrint('$message: $error');
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!_legs.isSupported) return const SizedBox.shrink();
+    // Deleting while a group is being prepared would break its download.
+    final busy = _busy || OfflinePrepTask.anyRunning;
     final legBytes = _legBytes;
     final maps = _groupMaps;
     return Material(
@@ -125,7 +140,7 @@ class _OfflineDataCleanupCardState extends State<OfflineDataCleanupCard> {
                 ? '…'
                 : '${_legs.length} 段 · ${formatOfflineBytes(legBytes)}',
             actionLabel: '清除',
-            onAction: _busy || _legs.length == 0 ? null : _clearLegs,
+            onAction: busy || _legs.length == 0 ? null : _clearLegs,
           ),
           if (_maps.isSupported)
             _row(
@@ -133,9 +148,21 @@ class _OfflineDataCleanupCardState extends State<OfflineDataCleanupCard> {
               title: '离线地图',
               subtitle: maps == null ? '…' : '${maps.length} 个片区',
               actionLabel: '全部删除',
-              onAction: _busy || maps == null || maps.isEmpty
+              onAction: busy || maps == null || maps.isEmpty
                   ? null
                   : _clearMaps,
+            ),
+          if (OfflinePrepTask.anyRunning)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+              child: Text(
+                '正在进行离线准备，完成或停止后才能删除。',
+                style: TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 12,
+                  letterSpacing: 0,
+                ),
+              ),
             ),
           const SizedBox(height: 6),
         ],

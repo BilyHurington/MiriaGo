@@ -50,10 +50,24 @@ class OfflinePrepSheet extends StatefulWidget {
 }
 
 class _OfflinePrepSheetState extends State<OfflinePrepSheet> {
-  List<OfflineGroupMap> _maps = const [];
+  /// Null until listed (only where maps are supported).
+  List<OfflineGroupMap>? _maps;
   int _mapsGeneration = -1;
+  int _mapsRequest = 0;
+
+  /// The current OpenFreeMap data version, when it could be read.
+  String? _tileTemplate;
+
+  /// Statuses are recomputed only when what they depend on changes: they
+  /// check image files on disk, and the task notifies often.
+  List<GroupOfflineStatus>? _statuses;
+  Object? _statusesKey;
 
   OfflinePrepServices get _services => widget.services;
+
+  bool get _mapsSupported =>
+      _services.mapStore.isSupported &&
+      offlineMapStyleUrl(_services.settings) != null;
 
   @override
   void initState() {
@@ -61,6 +75,15 @@ class _OfflinePrepSheetState extends State<OfflinePrepSheet> {
     unawaited(_services.legCache.ensureLoaded());
     widget.task.addListener(_onTaskChanged);
     _loadMaps();
+    if (_mapsSupported) {
+      unawaited(
+        _services.tileTemplate().then((template) {
+          if (mounted && template != null) {
+            setState(() => _tileTemplate = template);
+          }
+        }),
+      );
+    }
   }
 
   @override
@@ -76,12 +99,40 @@ class _OfflinePrepSheetState extends State<OfflinePrepSheet> {
   Future<void> _loadMaps() async {
     _mapsGeneration = widget.task.mapsGeneration;
     if (!_services.mapStore.isSupported) return;
+    final request = ++_mapsRequest;
     try {
       final maps = await _services.mapStore.groupMaps();
-      if (mounted) setState(() => _maps = maps);
+      if (mounted && request == _mapsRequest) setState(() => _maps = maps);
     } on Object catch (error) {
       debugPrint('Offline maps could not be listed: $error');
+      if (mounted && request == _mapsRequest) {
+        setState(() => _maps = const []);
+      }
     }
+  }
+
+  List<GroupOfflineStatus> _currentStatuses(String? styleUrl) {
+    final plan = widget.currentPlan();
+    final maps = _maps ?? const <OfflineGroupMap>[];
+    final key = (
+      plan,
+      _services.legCache.revision,
+      maps,
+      _tileTemplate,
+      styleUrl,
+    );
+    if (_statuses == null || _statusesKey != key) {
+      _statusesKey = key;
+      _statuses = offlineStatusesFor(
+        plan: plan,
+        legCache: _services.legCache,
+        maps: maps,
+        mapStyleUrl: styleUrl,
+        mapsSupported: _services.mapStore.isSupported,
+        currentTileTemplate: _tileTemplate,
+      );
+    }
+    return _statuses!;
   }
 
   @override
@@ -107,13 +158,8 @@ class _OfflinePrepSheetState extends State<OfflinePrepSheet> {
     final task = widget.task;
     final styleUrl = offlineMapStyleUrl(_services.settings);
     final mapsSupported = _services.mapStore.isSupported;
-    final statuses = offlineStatusesFor(
-      plan: widget.currentPlan(),
-      legCache: _services.legCache,
-      maps: _maps,
-      mapStyleUrl: styleUrl,
-      mapsSupported: mapsSupported,
-    );
+    final mapsLoading = mapsSupported && _maps == null;
+    final statuses = _currentStatuses(styleUrl);
     final pending = [
       for (final status in statuses)
         if (!status.ready) status.group.id,
@@ -158,7 +204,12 @@ class _OfflinePrepSheetState extends State<OfflinePrepSheet> {
           ),
         ),
         Flexible(
-          child: statuses.isEmpty
+          child: mapsLoading
+              ? const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              : statuses.isEmpty
               ? Padding(
                   padding: const EdgeInsets.all(24),
                   child: Text(
@@ -175,8 +226,11 @@ class _OfflinePrepSheetState extends State<OfflinePrepSheet> {
                   itemBuilder: (context, index) => _GroupRow(
                     status: statuses[index],
                     task: task,
-                    onPrepare: () =>
-                        task.prepare([statuses[index].group.id], _services),
+                    onPrepare: task.isRunning && task.isCancelled
+                        ? null
+                        : () => task.prepare([
+                            statuses[index].group.id,
+                          ], _services),
                   ),
                 ),
         ),
@@ -194,7 +248,7 @@ class _OfflinePrepSheetState extends State<OfflinePrepSheet> {
                   children: [
                     FilledButton.icon(
                       key: const ValueKey('offline-prep-all'),
-                      onPressed: pending.isEmpty
+                      onPressed: pending.isEmpty || mapsLoading
                           ? null
                           : () => task.prepare(pending, _services),
                       icon: const Icon(LucideIcons.cloudDownload, size: 18),
@@ -206,7 +260,7 @@ class _OfflinePrepSheetState extends State<OfflinePrepSheet> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      '建议在 Wi-Fi 下进行。关闭此面板不会中断。',
+                      '建议在 Wi-Fi 下、出发前一两天进行（地图数据每周更新）。关闭此面板不会中断。',
                       textAlign: TextAlign.center,
                       style: _secondary(11),
                     ),
@@ -227,7 +281,7 @@ class _GroupRow extends StatelessWidget {
 
   final GroupOfflineStatus status;
   final OfflinePrepTask task;
-  final VoidCallback onPrepare;
+  final VoidCallback? onPrepare;
 
   @override
   Widget build(BuildContext context) {
@@ -244,7 +298,10 @@ class _GroupRow extends StatelessWidget {
     } else if (queued) {
       trailing = Text('排队中', style: _secondary(12));
     } else if (status.ready) {
-      trailing = _ReadyBadge(key: ValueKey('offline-prep-ready-$id'));
+      trailing = _ReadyBadge(
+        key: ValueKey('offline-prep-ready-$id'),
+        label: status.hasOfflineMap ? '可离线' : '已缓存',
+      );
     } else {
       trailing = TextButton(
         key: ValueKey('offline-prep-group-$id'),
@@ -291,7 +348,7 @@ class _GroupRow extends StatelessWidget {
               _Chip(
                 icon: LucideIcons.image,
                 label: status.referencesTotal == 0
-                    ? '无网络参考图'
+                    ? '无在线参考图'
                     : '参考图 $cachedReferences/${status.referencesTotal}',
                 done: status.referencesMissing == 0,
               ),
@@ -333,11 +390,11 @@ class _GroupRow extends StatelessWidget {
       case OfflineMapState.ready:
         return '地图已下载';
       case OfflineMapState.outdated:
-        return '地图需更新 · 约 ${_megabytes(status.estimatedMapBytes)}';
+        return '地图需更新 · 约 ${_megabytes(status.estimatedMapBytes)} 起';
       case OfflineMapState.missing:
-        return status.mapTooLarge
-            ? '地图范围过大'
-            : '地图 约 ${_megabytes(status.estimatedMapBytes)}';
+        return '地图 约 ${_megabytes(status.estimatedMapBytes)} 起';
+      case OfflineMapState.tooLarge:
+        return '范围过大，不下载地图';
       case OfflineMapState.unsupported:
         return '';
     }
@@ -383,7 +440,9 @@ class _RunningIndicator extends StatelessWidget {
 }
 
 class _ReadyBadge extends StatelessWidget {
-  const _ReadyBadge({super.key});
+  const _ReadyBadge({required this.label, super.key});
+
+  final String label;
 
   @override
   Widget build(BuildContext context) {
@@ -396,7 +455,7 @@ class _ReadyBadge extends StatelessWidget {
           Icon(LucideIcons.circleCheck, size: 16, color: color),
           const SizedBox(width: 4),
           Text(
-            '可离线',
+            label,
             style: TextStyle(
               color: color,
               fontSize: 12,

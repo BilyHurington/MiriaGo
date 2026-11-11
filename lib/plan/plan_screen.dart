@@ -17,6 +17,7 @@ import '../point_detail/point_detail_sheet.dart';
 import '../records/point_visit_records_screen.dart';
 import '../records/visit_record_detail_screen.dart';
 import '../map/map_marker_scale.dart';
+import '../map/localized_map_style.dart';
 import '../map/map_tile_config.dart';
 import '../map/plan_route_layer.dart';
 import '../map/offline_map_regions.dart';
@@ -91,20 +92,32 @@ class _PlanScreenState extends State<PlanScreen>
   bool get _isCachingFullReferences =>
       _cacheTask.isRunning || _offlineTask.isRunning;
 
+  /// Last [OfflinePrepTask.planRevision] taken over by this screen.
+  int _seenOfflineRevision = 0;
+  bool _wasCaching = false;
+
   void _onCacheChanged() {
-    for (final updated in [
-      _observedCacheTask?.updatedPlan,
-      _observedOfflineTask?.updatedPlan,
-    ]) {
-      if (mounted &&
-          updated != null &&
-          !identical(_seenCachedPlan, updated) &&
-          controller.plan.id == updated.id) {
-        _seenCachedPlan = updated;
+    if (!mounted) return;
+    final cached = _observedCacheTask?.updatedPlan;
+    if (cached != null &&
+        !identical(_seenCachedPlan, cached) &&
+        controller.plan.id == cached.id) {
+      _seenCachedPlan = cached;
+      controller.replacePlan(cached);
+    }
+    final offline = _observedOfflineTask;
+    if (offline != null && offline.planRevision != _seenOfflineRevision) {
+      _seenOfflineRevision = offline.planRevision;
+      final updated = offline.updatedPlan;
+      if (updated != null && controller.plan.id == updated.id) {
         controller.replacePlan(updated);
       }
     }
-    if (mounted) setState(() {});
+    // Only the action icon depends on the tasks; progress ticks need no
+    // rebuild of the whole screen.
+    if (_isCachingFullReferences != _wasCaching) {
+      setState(() => _wasCaching = _isCachingFullReferences);
+    }
   }
 
   double _mapHeightRatio = 0.42;
@@ -344,12 +357,16 @@ class _PlanScreenState extends State<PlanScreen>
     syncLocationActivity();
     if (_observedCacheTask != _cacheTask) {
       _observedCacheTask?.removeListener(_onCacheChanged);
+      // Plans from before this screen observed the task are not current.
+      _seenCachedPlan = _cacheTask.updatedPlan;
       _observedCacheTask = _cacheTask..addListener(_onCacheChanged);
     }
     if (_observedOfflineTask != _offlineTask) {
       _observedOfflineTask?.removeListener(_onCacheChanged);
+      _seenOfflineRevision = _offlineTask.planRevision;
       _observedOfflineTask = _offlineTask..addListener(_onCacheChanged);
     }
+    _wasCaching = _isCachingFullReferences;
     final plan = controller.plan;
     final groups = planGroupBuckets(plan, controller.completedPointIds);
     if (_selectedPlanId != plan.id) {
@@ -706,6 +723,7 @@ class _PlanScreenState extends State<PlanScreen>
         legCache: RouteLegCache.instance,
         mapStore: widget.offlineMapStore ?? MapLibreOfflineMapStore.instance,
         pixelDensity: MediaQuery.devicePixelRatioOf(context),
+        warmMapStyle: (style) => LocalizedMapStyleCache.instance.load(style),
       ),
       currentPlan: () => controller.plan,
       planChanges: controller,
