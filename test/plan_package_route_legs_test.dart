@@ -118,4 +118,89 @@ void main() {
     );
     expect(imported.routeLegs, isEmpty);
   });
+
+  test('an oversized legs file is left out instead of failing', () async {
+    final plan = await SamplePilgrimageRepository().loadActivePlan();
+    final groups = planGroupBuckets(plan, const {});
+    final pairs = [
+      for (var index = 0; index < groups.length; index += 1)
+        ...routeLegPairs(routeStopsForGroup(groups, index)),
+    ];
+    List<LatLng> longPath(LatLng from, LatLng to) => [
+      from,
+      for (var i = 1; i < 1500; i += 1)
+        LatLng(
+          from.latitude + (to.latitude - from.latitude) * i / 1500,
+          from.longitude + (to.longitude - from.longitude) * i / 1500 + 1e-5,
+        ),
+      to,
+    ];
+    final legs = [
+      for (final (from, to) in pairs)
+        CachedRouteLeg(
+          from: from,
+          to: to,
+          shape: longPath(from, to),
+          maneuvers: const [],
+          distanceKm: 1,
+          duration: const Duration(minutes: 12),
+          cachedAt: DateTime.utc(2026),
+        ),
+    ];
+    final exported = await buildPlanExportV2Package(
+      plan: plan,
+      visitRecords: const [],
+      options: const PlanExportV2Options(
+        mode: PlanExportV2Mode.planOnly,
+        includeFullReferenceCache: false,
+      ),
+      routeLegs: legs,
+    );
+    final archive = ZipDecoder().decodeBytes(exported.bytes);
+    final sizes = {for (final file in archive.files) file.name: file.size};
+    final jsonLimit =
+        [
+          sizes['manifest.json']!,
+          sizes['plan.json']!,
+        ].reduce((a, b) => a > b ? a : b) +
+        1;
+    expect(sizes[planPackageRouteLegsFile]!, greaterThan(jsonLimit));
+
+    final imported = readPlanImportPackageFromBytes(
+      exported.bytes,
+      sourceName: exported.fileName,
+      limits: PlanImportLimits(maxJsonBytes: jsonLimit),
+    );
+    expect(imported.package.plan.points, hasLength(plan.points.length));
+    expect(imported.routeLegs, isEmpty);
+  });
+
+  test('imported legs must join their stops', () {
+    const from = LatLng(34.89, 135.80);
+    const to = LatLng(34.891, 135.80);
+    CachedRouteLeg leg(List<LatLng> shape, {DateTime? at}) => CachedRouteLeg(
+      from: from,
+      to: to,
+      shape: shape,
+      maneuvers: const [],
+      distanceKm: 0.1,
+      duration: const Duration(minutes: 1),
+      cachedAt: at ?? DateTime.utc(2026),
+    );
+    final now = DateTime.utc(2026, 6);
+    expect(importedRouteLeg(leg([from, to]), now: now), isNotNull);
+    expect(
+      importedRouteLeg(leg([const LatLng(35.5, 135.8), to]), now: now),
+      isNull,
+    );
+    expect(
+      importedRouteLeg(leg([from, const LatLng(91, 0), to]), now: now),
+      isNull,
+    );
+    final future = importedRouteLeg(
+      leg([from, to], at: DateTime.utc(2099)),
+      now: now,
+    )!;
+    expect(future.cachedAt, now);
+  });
 }

@@ -9,6 +9,9 @@ import 'package:http/http.dart' as http;
 import 'map_style_store_stub.dart'
     if (dart.library.io) 'map_style_store_io.dart'
     as style_store;
+import 'offline_map_registry_stub.dart'
+    if (dart.library.io) 'offline_map_registry_io.dart'
+    as offline_registry;
 import 'synced_maplibre_layer.dart';
 
 /// Rewrites OpenFreeMap label expressions so the local script is shown first.
@@ -73,6 +76,40 @@ bool _isGet(Object? expression, String property) =>
 
 typedef MapStyleSourceLoader = Future<String> Function(String style);
 
+/// The TileJSON every OpenFreeMap style uses for its vector tiles.
+const openFreeMapTileJsonUrl = 'https://tiles.openfreemap.org/planet';
+
+/// [styleJson] with its OpenFreeMap vector source pointing straight at
+/// [tileTemplate] instead of the TileJSON. Returns [styleJson] unchanged
+/// when it has no such source or cannot be parsed.
+String pinOpenFreeMapTiles(String styleJson, String tileTemplate) {
+  try {
+    final style = jsonDecode(styleJson);
+    final sources = (style as Map)['sources'];
+    if (sources is! Map) return styleJson;
+    var pinned = false;
+    for (final entry in sources.entries.toList()) {
+      final source = entry.value;
+      if (source is Map &&
+          source['type'] == 'vector' &&
+          source['url'] == openFreeMapTileJsonUrl) {
+        sources[entry.key] = {
+          'type': 'vector',
+          'tiles': [tileTemplate],
+          'minzoom': 0,
+          'maxzoom': 14,
+          if (source['attribution'] != null)
+            'attribution': source['attribution'],
+        };
+        pinned = true;
+      }
+    }
+    return pinned ? jsonEncode(style) : styleJson;
+  } on Object {
+    return styleJson;
+  }
+}
+
 /// Loads OpenFreeMap styles (remote URL or bundled asset) and localizes their
 /// labels. Results are cached per style for the app session; a failed load
 /// falls back to the original style reference so the map still renders.
@@ -127,8 +164,17 @@ class LocalizedMapStyleCache {
         final stored = await style_store
             .readStoredMapStyle(style)
             .catchError((Object _) => null);
-        if (stored != null) return stored;
-        rethrow;
+        if (stored == null) rethrow;
+        // Without a connection, draw the tiles downloaded for offline use:
+        // the TileJSON cached by MapLibre may already name a newer weekly
+        // version whose tiles were never downloaded.
+        final template = await offline_registry
+            .readOfflineMapRegistry()
+            .then((registry) => registry.tileTemplate)
+            .catchError((Object _) => null);
+        return template == null
+            ? stored
+            : pinOpenFreeMapTiles(stored, template);
       }
     }
     return rootBundle.loadString(style);

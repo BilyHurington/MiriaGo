@@ -9,6 +9,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:maplibre/maplibre.dart' as ml;
 
 import '../plan/pilgrimage_models.dart';
+import 'localized_map_style.dart';
 import 'map_tile_config.dart';
 import 'offline_map_registry_stub.dart'
     if (dart.library.io) 'offline_map_registry_io.dart'
@@ -28,9 +29,6 @@ const offlineMapMaxTiles = 3000;
 
 /// Rough average size of an OpenFreeMap vector tile, for the estimate.
 const offlineMapEstimatedBytesPerTile = 60 * 1024;
-
-/// The TileJSON every OpenFreeMap style uses for its vector tiles.
-const openFreeMapTileJsonUrl = 'https://tiles.openfreemap.org/planet';
 
 /// The tile URL template OpenFreeMap currently serves, or null when it
 /// cannot be read (offline).
@@ -161,6 +159,7 @@ class OfflineGroupMap {
     this.downloadedAt,
     this.tileTemplate,
     this.complete = false,
+    this.attempt,
   });
 
   final int regionId;
@@ -179,6 +178,9 @@ class OfflineGroupMap {
   /// created).
   final bool complete;
 
+  /// Identifies the download attempt that created the region.
+  final String? attempt;
+
   static const _app = 'miriago';
 
   static Map<String, Object?> metadata({
@@ -187,6 +189,7 @@ class OfflineGroupMap {
     required String signature,
     required DateTime downloadedAt,
     String? tileTemplate,
+    String? attempt,
   }) => {
     'app': _app,
     'planId': planId,
@@ -194,6 +197,7 @@ class OfflineGroupMap {
     'signature': signature,
     'downloadedAt': downloadedAt.toUtc().toIso8601String(),
     'tileTemplate': ?tileTemplate,
+    'attempt': ?attempt,
   };
 
   /// Null for regions this app did not create as a group map.
@@ -212,6 +216,7 @@ class OfflineGroupMap {
     }
     final downloadedAt = metadata['downloadedAt'];
     final tileTemplate = metadata['tileTemplate'];
+    final attempt = metadata['attempt'];
     return OfflineGroupMap(
       regionId: id,
       planId: planId,
@@ -223,6 +228,7 @@ class OfflineGroupMap {
           : null,
       tileTemplate: tileTemplate is String ? tileTemplate : null,
       complete: complete,
+      attempt: attempt is String ? attempt : null,
     );
   }
 }
@@ -267,10 +273,16 @@ abstract interface class OfflineMapStore {
     required Map<String, Object?> metadata,
   });
 
-  /// Records that [regionId] finished downloading.
-  Future<void> markComplete(int regionId);
+  /// Records that [regionId] finished downloading, with the OpenFreeMap
+  /// tile template it was downloaded with, if known.
+  Future<void> markComplete(int regionId, {String? tileTemplate});
   Future<void> delete(int regionId);
 }
+
+/// The OpenFreeMap tile template of the latest finished group map, for
+/// drawing the map from the downloaded tiles without a connection.
+Future<String?> offlineMapTileTemplate() async =>
+    (await registry.readOfflineMapRegistry()).tileTemplate;
 
 /// [OfflineMapStore] on MapLibre's offline database (iOS and Android only).
 class MapLibreOfflineMapStore implements OfflineMapStore {
@@ -297,7 +309,7 @@ class MapLibreOfflineMapStore implements OfflineMapStore {
   Future<List<OfflineGroupMap>> groupMaps() async {
     if (!isSupported) return const [];
     final regions = await (await _offline).listOfflineRegions();
-    final completed = await registry.readCompletedOfflineRegions();
+    final completed = (await _registry()).completed;
     return [
       for (final region in regions)
         ?OfflineGroupMap.fromRegion(
@@ -341,20 +353,44 @@ class MapLibreOfflineMapStore implements OfflineMapStore {
   }
 
   @override
-  Future<void> markComplete(int regionId) async {
-    final completed = await registry.readCompletedOfflineRegions();
-    if (completed.add(regionId)) {
-      await registry.writeCompletedOfflineRegions(completed);
-    }
-  }
+  Future<void> markComplete(int regionId, {String? tileTemplate}) =>
+      _updateRegistry(
+        (current) => (
+          completed: {...current.completed, regionId},
+          tileTemplate: tileTemplate ?? current.tileTemplate,
+        ),
+      );
 
   @override
   Future<void> delete(int regionId) async {
     if (!isSupported) return;
+    // Unrecorded first: a stale id could later match a new region.
+    await _updateRegistry(
+      (current) => (
+        completed: {...current.completed}..remove(regionId),
+        tileTemplate: current.tileTemplate,
+      ),
+    );
     await (await _offline).deleteRegion(regionId: regionId);
-    final completed = await registry.readCompletedOfflineRegions();
-    if (completed.remove(regionId)) {
-      await registry.writeCompletedOfflineRegions(completed);
-    }
+  }
+
+  /// Registry reads and writes run one at a time.
+  static Future<void> _registryQueue = Future.value();
+
+  static Future<registry.OfflineMapRegistry> _registry() {
+    final read = _registryQueue.then((_) => registry.readOfflineMapRegistry());
+    _registryQueue = read.then((_) {}, onError: (Object _) {});
+    return read;
+  }
+
+  static Future<void> _updateRegistry(
+    registry.OfflineMapRegistry Function(registry.OfflineMapRegistry) change,
+  ) {
+    final write = _registryQueue.then((_) async {
+      final current = await registry.readOfflineMapRegistry();
+      await registry.writeOfflineMapRegistry(change(current));
+    });
+    _registryQueue = write.then((_) {}, onError: (Object _) {});
+    return write;
   }
 }

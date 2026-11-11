@@ -139,7 +139,12 @@ class _PlanImportPreviewScreenState extends State<PlanImportPreviewScreen> {
     final cache = widget.routeLegCache ?? RouteLegCache.instance;
     if (legs.isEmpty || !cache.isSupported) return;
     try {
-      await cache.putAll(legs);
+      await cache.ensureLoaded();
+      await cache.putAll([
+        for (final leg in legs)
+          // Legs this phone fetched itself are kept.
+          if (cache.leg(leg.from, leg.to) == null) ?importedRouteLeg(leg),
+      ]);
     } on Object catch (error) {
       debugPrint('Imported route legs were not kept: $error');
     }
@@ -168,7 +173,6 @@ class _PlanImportPreviewScreenState extends State<PlanImportPreviewScreen> {
         visitRecords: restored.visitRecords,
       );
       committed = true;
-      await _keepRouteLegs();
       var finalizationFailed = false;
       if (restoredPaths is RestoredPlanImportAssets) {
         try {
@@ -177,6 +181,7 @@ class _PlanImportPreviewScreenState extends State<PlanImportPreviewScreen> {
           finalizationFailed = true;
         }
       }
+      await _keepRouteLegs();
       if (!mounted) {
         return;
       }
@@ -339,7 +344,9 @@ class _StatsGrid extends StatelessWidget {
         _StatChip(label: '点位', value: '${importPackage.pointCount}'),
         _StatChip(label: '记录', value: '${importPackage.visitRecordCount}'),
         _StatChip(label: '资源', value: '${importPackage.totalAssetCount}'),
-        if (importPackage.routeLegs.isNotEmpty)
+        // Only phones keep walking legs.
+        if (importPackage.routeLegs.isNotEmpty &&
+            RouteLegCache.instance.isSupported)
           _StatChip(
             label: '步行路线',
             value: '${importPackage.routeLegs.length} 段',

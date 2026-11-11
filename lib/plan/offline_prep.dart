@@ -198,7 +198,9 @@ class OfflinePrepServices {
 /// a time. Outlives the sheet that started it.
 class OfflinePrepTask extends ChangeNotifier {
   static final _tasks = Expando<Map<String, OfflinePrepTask>>();
-  static var _runningCount = 0;
+
+  /// How many plans are being prepared; the cleanup page listens to it.
+  static final running = ValueNotifier<int>(0);
 
   static OfflinePrepTask forPlan(Object repository, String planId) {
     final tasks = _tasks[repository] ??= {};
@@ -206,7 +208,7 @@ class OfflinePrepTask extends ChangeNotifier {
   }
 
   /// Some plan is being prepared (deleting maps now would disturb it).
-  static bool get anyRunning => _runningCount > 0;
+  static bool get anyRunning => running.value > 0;
 
   OfflinePrepTask({required this.planId});
 
@@ -266,7 +268,7 @@ class OfflinePrepTask extends ChangeNotifier {
     final done = Completer<void>();
     _finished = done.future;
     isRunning = true;
-    _runningCount += 1;
+    running.value += 1;
     _cancelled = false;
     updatedPlan = null;
     queued = List.of(groupIds);
@@ -284,6 +286,8 @@ class OfflinePrepTask extends ChangeNotifier {
         final id = queued.first;
         queued = queued.sublist(1);
         groupId = id;
+        step = null;
+        fraction = null;
         errors.remove(id);
         notifyListeners();
         try {
@@ -296,7 +300,7 @@ class OfflinePrepTask extends ChangeNotifier {
       }
     } finally {
       isRunning = false;
-      _runningCount -= 1;
+      running.value -= 1;
       groupId = null;
       step = null;
       fraction = null;
@@ -457,7 +461,8 @@ class OfflinePrepTask extends ChangeNotifier {
     try {
       String? problem;
       // MapLibre reports some recoverable network errors as failures; the
-      // second try reuses what the first one stored.
+      // second try fetches again (tiles still in the ambient cache are
+      // quick).
       for (var attempt = 0; attempt < 2 && !_cancelled; attempt += 1) {
         final outcome = await _downloadOnce(
           services: services,
@@ -470,7 +475,7 @@ class OfflinePrepTask extends ChangeNotifier {
         final regionId = outcome.regionId;
         if (outcome.problem == null && regionId != null) {
           try {
-            await store.markComplete(regionId);
+            await store.markComplete(regionId, tileTemplate: template);
           } on Object catch (error) {
             debugPrint('Offline map not recorded as complete: $error');
             await _deleteQuietly(store, regionId);
@@ -502,6 +507,7 @@ class OfflinePrepTask extends ChangeNotifier {
     final cancelSignal = Completer<void>();
     _cancelSignals.add(cancelSignal);
     final done = Completer<String?>();
+    final attempt = '${DateTime.now().microsecondsSinceEpoch}';
     int? regionId;
     Timer? watchdog;
     void armWatchdog() {
@@ -523,6 +529,7 @@ class OfflinePrepTask extends ChangeNotifier {
             signature: bounds.signature,
             downloadedAt: DateTime.now(),
             tileTemplate: tileTemplate,
+            attempt: attempt,
           ),
         )
         .listen(
@@ -551,7 +558,18 @@ class OfflinePrepTask extends ChangeNotifier {
     _cancelSignals.remove(cancelSignal);
     // Not awaited: a download stuck without progress may never answer.
     unawaited(subscription.cancel());
-    final id = regionId;
+    var id = regionId;
+    if (problem != null && id == null) {
+      // No progress ever named the region (Android reports none until the
+      // download moves); find it by this attempt.
+      try {
+        for (final map in await store.groupMaps()) {
+          if (map.attempt == attempt) id = map.regionId;
+        }
+      } on Object catch (error) {
+        debugPrint('Offline maps could not be listed: $error');
+      }
+    }
     if (problem != null && id != null) {
       // Stops the native download too.
       await _deleteQuietly(store, id);

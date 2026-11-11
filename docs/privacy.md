@@ -68,7 +68,7 @@ These are local photo-library operations, not uploads to a MiriaGo server. Howev
 
 ## Import, Export, And Sharing
 
-MiriaGo can export plan packages, CSV files, comparison images, and related resources. Exported files may include local plan data, map coordinates, visit records, and photos or cached reference images depending on the options you choose. Plan packages exported on a phone also include the walking routes cached for that plan's stops.
+MiriaGo can export plan packages, CSV files, comparison images, and related resources. Exported files may include local plan data, map coordinates, visit records, and photos or cached reference images depending on the options you choose. Plan packages exported on a phone also include the walking routes cached for that plan's stops. Walking routes in a package you import are stored on the phone.
 
 MiriaGo does not automatically upload these exports. You control where exported files are saved or shared.
 
@@ -170,7 +170,7 @@ MiriaGo 可能请求以下系统权限：
 
 ## 导入、导出和分享
 
-MiriaGo 可以导出计划包、CSV 文件、对比图以及相关资源。根据你选择的导出选项，导出的文件可能包含本地计划数据、地图坐标、巡礼记录、照片或参考图缓存。在手机上导出的计划包还会包含该计划点位之间已缓存的步行路线。
+MiriaGo 可以导出计划包、CSV 文件、对比图以及相关资源。根据你选择的导出选项，导出的文件可能包含本地计划数据、地图坐标、巡礼记录、照片或参考图缓存。在手机上导出的计划包还会包含该计划点位之间已缓存的步行路线。导入的计划包中的步行路线会保存在手机上。
 
 MiriaGo 不会自动上传这些导出文件。你可以自行控制导出文件保存或分享的位置。
 

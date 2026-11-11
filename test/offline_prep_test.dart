@@ -55,6 +55,10 @@ class _FakeMapStore implements OfflineMapStore {
   /// When set, listing waits for it.
   Completer<void>? listHold;
 
+  /// Downloads report no progress at all (as Android may, until tiles
+  /// arrive).
+  var silent = false;
+
   /// Downloads (by number, from 1) that fail.
   final failingDownloads = <int>{};
 
@@ -78,6 +82,7 @@ class _FakeMapStore implements OfflineMapStore {
           styleUrl: map.styleUrl,
           tileTemplate: map.tileTemplate,
           complete: completed.contains(map.regionId),
+          attempt: map.attempt,
         ),
     ];
   }
@@ -104,13 +109,15 @@ class _FakeMapStore implements OfflineMapStore {
         metadata: metadata,
       )!,
     );
-    yield OfflineMapProgress(
-      loadedTiles: 0,
-      totalTiles: 10,
-      loadedBytes: 0,
-      done: false,
-      regionId: id,
-    );
+    if (!silent) {
+      yield OfflineMapProgress(
+        loadedTiles: 0,
+        totalTiles: 10,
+        loadedBytes: 0,
+        done: false,
+        regionId: id,
+      );
+    }
     final gate = hold;
     if (gate != null) await gate.future;
     if (failingDownloads.contains(number)) {
@@ -126,7 +133,12 @@ class _FakeMapStore implements OfflineMapStore {
   }
 
   @override
-  Future<void> markComplete(int regionId) async => completed.add(regionId);
+  Future<void> markComplete(int regionId, {String? tileTemplate}) async {
+    completed.add(regionId);
+    templates[regionId] = tileTemplate;
+  }
+
+  final templates = <int, String?>{};
 
   @override
   Future<void> delete(int regionId) async {
@@ -512,6 +524,40 @@ void main() {
     expect(task.errors['a'], contains('没有进展'));
     expect(mapStore.deleted, [101, 102]);
     expect(task.isRunning, isFalse);
+  });
+
+  test(
+    'a stalled download that never named its region is still removed',
+    () async {
+      final legCache = RouteLegCache(storeOverride: _MemoryLegStore());
+      final mapStore = _FakeMapStore()
+        ..hold = Completer<void>()
+        ..silent = true;
+      final task = OfflinePrepTask(planId: 'plan');
+      await task.prepare(
+        ['a'],
+        _services(
+          legCache: legCache,
+          mapStore: mapStore,
+          mapStallTimeout: const Duration(milliseconds: 50),
+        ),
+      );
+      expect(task.errors['a'], contains('没有进展'));
+      expect(mapStore.deleted, [101, 102]);
+      expect(mapStore.maps, isEmpty);
+    },
+  );
+
+  test('a finished map records its tile version', () async {
+    final mapStore = _FakeMapStore();
+    await OfflinePrepTask(planId: 'plan').prepare(
+      ['a'],
+      _services(
+        legCache: RouteLegCache(storeOverride: _MemoryLegStore()),
+        mapStore: mapStore,
+      ),
+    );
+    expect(mapStore.templates, {101: 'v1/{z}/{x}/{y}.pbf'});
   });
 
   test('an old map that cannot be deleted does not cost the new one', () async {

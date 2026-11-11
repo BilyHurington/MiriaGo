@@ -32,6 +32,7 @@ class _OfflineDataCleanupCardState extends State<OfflineDataCleanupCard> {
   @override
   void initState() {
     super.initState();
+    OfflinePrepTask.running.addListener(_onPrepChanged);
     unawaited(_refresh());
   }
 
@@ -83,12 +84,16 @@ class _OfflineDataCleanupCardState extends State<OfflineDataCleanupCard> {
     );
     if (!confirmed || !mounted) return;
     setState(() => _busy = true);
+    Object? failure;
     try {
       for (final map in maps) {
-        await _maps.delete(map.regionId);
+        try {
+          await _maps.delete(map.regionId);
+        } on Object catch (error) {
+          failure ??= error;
+        }
       }
-    } on Object catch (error) {
-      _failed('部分离线地图删除失败', error);
+      if (failure != null) _failed('部分离线地图删除失败', failure);
     } finally {
       if (mounted) setState(() => _busy = false);
       await _refresh();
@@ -101,6 +106,18 @@ class _OfflineDataCleanupCardState extends State<OfflineDataCleanupCard> {
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  void dispose() {
+    OfflinePrepTask.running.removeListener(_onPrepChanged);
+    super.dispose();
+  }
+
+  void _onPrepChanged() {
+    if (!mounted) return;
+    setState(() {});
+    if (!OfflinePrepTask.anyRunning) unawaited(_refresh());
   }
 
   @override

@@ -110,6 +110,7 @@ Future<PlanExportV2Result> _buildPlanExportV2Package({
   required List<CachedRouteLeg> routeLegs,
 }) async {
   final exportTime = exportedAt ?? DateTime.now();
+  final legs = _routeLegsWithinBudget(routeLegs);
   // Only file paths and small generated files live here on native platforms,
   // so keeping the list alive while the worker zips costs no photo memory.
   final entries = <_PlanExportZipEntry>[];
@@ -359,14 +360,14 @@ Future<PlanExportV2Result> _buildPlanExportV2Package({
         warnings: warnings,
         warningCounts: warningCounts,
         assetCounts: assetCounts,
-        routeLegCount: routeLegs.length,
+        routeLegCount: legs.length,
       ),
     ),
   );
-  if (routeLegs.isNotEmpty) {
+  if (legs.isNotEmpty) {
     // Walking paths between the plan's stops, so the importer can navigate
     // without fetching them again.
-    addString(planPackageRouteLegsFile, encodeRouteLegs(routeLegs));
+    addString(planPackageRouteLegsFile, encodeRouteLegs(legs));
   }
   addString(
     'plan.json',
@@ -400,6 +401,21 @@ Future<PlanExportV2Result> _buildPlanExportV2Package({
     warnings: List.unmodifiable(warnings),
     warningCounts: Map.unmodifiable(warningCounts),
   );
+}
+
+/// Encoded walking legs stay below this, well inside the importer's JSON
+/// limit; legs beyond it are left out (they are only a convenience).
+const _routeLegsBudgetBytes = 3 * 1024 * 1024;
+
+List<CachedRouteLeg> _routeLegsWithinBudget(List<CachedRouteLeg> legs) {
+  var bytes = 64;
+  final kept = <CachedRouteLeg>[];
+  for (final leg in legs) {
+    bytes += utf8.encode(jsonEncode(leg.toJson())).length + 1;
+    if (bytes > _routeLegsBudgetBytes) break;
+    kept.add(leg);
+  }
+  return kept;
 }
 
 String suggestPlanExportV2FileName({

@@ -626,6 +626,12 @@ Map<String, Uint8List> _readBoundedZip(
     if (header.uncompressedSize < 0) {
       throw const FormatException('Invalid ZIP size.');
     }
+    // Walking legs are optional: a file too large to read as JSON is left
+    // out rather than failing the whole package.
+    if (name == planPackageRouteLegsFile &&
+        header.uncompressedSize > limits.maxJsonBytes) {
+      continue;
+    }
     _checkExpandedBudget(header.uncompressedSize, expanded, isJson, limits);
     final output = _BoundedImportOutput(
       limits,

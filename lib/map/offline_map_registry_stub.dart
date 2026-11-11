@@ -1,3 +1,6 @@
-Future<Set<int>> readCompletedOfflineRegions() async => {};
+typedef OfflineMapRegistry = ({Set<int> completed, String? tileTemplate});
 
-Future<void> writeCompletedOfflineRegions(Set<int> ids) async {}
+Future<OfflineMapRegistry> readOfflineMapRegistry() async =>
+    (completed: <int>{}, tileTemplate: null);
+
+Future<void> writeOfflineMapRegistry(OfflineMapRegistry registry) async {}

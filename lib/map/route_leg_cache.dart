@@ -448,6 +448,32 @@ List<CachedRouteLeg> planRouteLegs(PilgrimagePlan plan, RouteLegCache cache) {
   ];
 }
 
+/// [leg] as kept when it comes from someone else's package, or null when
+/// it does not plausibly join its stops: coordinates out of range, or a
+/// path that starts or ends far from them. Its age is capped at [now], so
+/// a future date cannot keep it from being dropped when the cache is full.
+CachedRouteLeg? importedRouteLeg(CachedRouteLeg leg, {DateTime? now}) {
+  const distance = Distance();
+  bool valid(LatLng point) =>
+      point.latitude.abs() <= 90 && point.longitude.abs() <= 180;
+  if (leg.shape.length < 2 || !leg.shape.every(valid)) return null;
+  if (distance.as(LengthUnit.Meter, leg.shape.first, leg.from) > 200 ||
+      distance.as(LengthUnit.Meter, leg.shape.last, leg.to) > 200) {
+    return null;
+  }
+  final limit = now ?? DateTime.now();
+  if (!leg.cachedAt.isAfter(limit)) return leg;
+  return CachedRouteLeg(
+    from: leg.from,
+    to: leg.to,
+    shape: leg.shape,
+    maneuvers: leg.maneuvers,
+    distanceKm: leg.distanceKm,
+    duration: leg.duration,
+    cachedAt: limit,
+  );
+}
+
 /// [legs] in the format of the cache file (also used in plan packages).
 String encodeRouteLegs(List<CachedRouteLeg> legs) => _encodeRouteLegs(legs);
 
