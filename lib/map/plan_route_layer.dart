@@ -270,8 +270,10 @@ class _OrderBadge extends StatelessWidget {
       child: Center(
         child: Text(
           '${label.order}',
+          // White on every group colour, the plan page's accent included,
+          // so the numbers look the same everywhere.
           style: TextStyle(
-            color: AppColors.foregroundOn(fill),
+            color: Colors.white,
             fontSize: label.order >= 100 ? 7.5 : 10,
             fontWeight: FontWeight.w800,
             height: 1,

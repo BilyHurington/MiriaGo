@@ -136,4 +136,48 @@ void main() {
     expect(find.text('1'), findsOneWidget);
     expect(find.text('2'), findsNothing);
   });
+
+  testWidgets('two-digit numbers fit and are white on any colour', (
+    tester,
+  ) async {
+    final points = [
+      for (var i = 0; i < 12; i += 1)
+        _point('p$i', 35 + i * 0.0004, 135 + (i.isEven ? 0 : 0.0004)),
+    ];
+    final route = buildPlanRoute(
+      [_group('a', points)],
+      completedPointIds: const {},
+      // A light colour, like the plan page's accent.
+      colorAt: (_) => const Color(0xFF7FD1C7),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: FlutterMap(
+          options: MapOptions(
+            initialCenter: points[6].position,
+            initialZoom: 17,
+          ),
+          children: [PlanRouteOrderLabels(route: route, markerSize: 38)],
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    for (final number in ['10', '11', '12']) {
+      final text = tester.widget<Text>(find.text(number));
+      expect(text.style?.color, Colors.white);
+      // The number stays inside its badge.
+      final badge = tester.getRect(
+        find.ancestor(
+          of: find.text(number),
+          matching: find.byType(DecoratedBox),
+        ),
+      );
+      final label = tester.getRect(find.text(number));
+      expect(badge.contains(label.topLeft), isTrue);
+      expect(
+        badge.contains(label.bottomRight - const Offset(0.01, 0.01)),
+        isTrue,
+      );
+    }
+  });
 }
