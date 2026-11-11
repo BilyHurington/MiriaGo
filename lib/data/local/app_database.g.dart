@@ -4242,6 +4242,21 @@ class $AppSettingsEntriesTable extends AppSettingsEntries
         ),
         defaultValue: const Constant(false),
       );
+  static const VerificationMeta _mapShowPlanRouteMeta = const VerificationMeta(
+    'mapShowPlanRoute',
+  );
+  @override
+  late final GeneratedColumn<bool> mapShowPlanRoute = GeneratedColumn<bool>(
+    'map_show_plan_route',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("map_show_plan_route" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
   static const VerificationMeta _referenceImageScaleMeta =
       const VerificationMeta('referenceImageScale');
   @override
@@ -4890,6 +4905,7 @@ class $AppSettingsEntriesTable extends AppSettingsEntries
     cameraMaxZoom,
     cameraGridEnabled,
     cameraDiagonalsEnabled,
+    mapShowPlanRoute,
     referenceImageScale,
     photoLocationStrategy,
     nearestAssignDistanceMeters,
@@ -5026,6 +5042,15 @@ class $AppSettingsEntriesTable extends AppSettingsEntries
         cameraDiagonalsEnabled.isAcceptableOrUnknown(
           data['camera_diagonals_enabled']!,
           _cameraDiagonalsEnabledMeta,
+        ),
+      );
+    }
+    if (data.containsKey('map_show_plan_route')) {
+      context.handle(
+        _mapShowPlanRouteMeta,
+        mapShowPlanRoute.isAcceptableOrUnknown(
+          data['map_show_plan_route']!,
+          _mapShowPlanRouteMeta,
         ),
       );
     }
@@ -5519,6 +5544,10 @@ class $AppSettingsEntriesTable extends AppSettingsEntries
         DriftSqlType.bool,
         data['${effectivePrefix}camera_diagonals_enabled'],
       )!,
+      mapShowPlanRoute: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}map_show_plan_route'],
+      )!,
       referenceImageScale: attachedDatabase.typeMapping.read(
         DriftSqlType.double,
         data['${effectivePrefix}reference_image_scale'],
@@ -5736,6 +5765,7 @@ class AppSettingsEntry extends DataClass
   final double cameraMaxZoom;
   final bool cameraGridEnabled;
   final bool cameraDiagonalsEnabled;
+  final bool mapShowPlanRoute;
   final double referenceImageScale;
   final String photoLocationStrategy;
   final double nearestAssignDistanceMeters;
@@ -5796,6 +5826,7 @@ class AppSettingsEntry extends DataClass
     required this.cameraMaxZoom,
     required this.cameraGridEnabled,
     required this.cameraDiagonalsEnabled,
+    required this.mapShowPlanRoute,
     required this.referenceImageScale,
     required this.photoLocationStrategy,
     required this.nearestAssignDistanceMeters,
@@ -5861,6 +5892,7 @@ class AppSettingsEntry extends DataClass
     map['camera_max_zoom'] = Variable<double>(cameraMaxZoom);
     map['camera_grid_enabled'] = Variable<bool>(cameraGridEnabled);
     map['camera_diagonals_enabled'] = Variable<bool>(cameraDiagonalsEnabled);
+    map['map_show_plan_route'] = Variable<bool>(mapShowPlanRoute);
     map['reference_image_scale'] = Variable<double>(referenceImageScale);
     map['photo_location_strategy'] = Variable<String>(photoLocationStrategy);
     map['nearest_assign_distance_meters'] = Variable<double>(
@@ -5971,6 +6003,7 @@ class AppSettingsEntry extends DataClass
       cameraMaxZoom: Value(cameraMaxZoom),
       cameraGridEnabled: Value(cameraGridEnabled),
       cameraDiagonalsEnabled: Value(cameraDiagonalsEnabled),
+      mapShowPlanRoute: Value(mapShowPlanRoute),
       referenceImageScale: Value(referenceImageScale),
       photoLocationStrategy: Value(photoLocationStrategy),
       nearestAssignDistanceMeters: Value(nearestAssignDistanceMeters),
@@ -6045,6 +6078,7 @@ class AppSettingsEntry extends DataClass
       cameraDiagonalsEnabled: serializer.fromJson<bool>(
         json['cameraDiagonalsEnabled'],
       ),
+      mapShowPlanRoute: serializer.fromJson<bool>(json['mapShowPlanRoute']),
       referenceImageScale: serializer.fromJson<double>(
         json['referenceImageScale'],
       ),
@@ -6186,6 +6220,7 @@ class AppSettingsEntry extends DataClass
       'cameraMaxZoom': serializer.toJson<double>(cameraMaxZoom),
       'cameraGridEnabled': serializer.toJson<bool>(cameraGridEnabled),
       'cameraDiagonalsEnabled': serializer.toJson<bool>(cameraDiagonalsEnabled),
+      'mapShowPlanRoute': serializer.toJson<bool>(mapShowPlanRoute),
       'referenceImageScale': serializer.toJson<double>(referenceImageScale),
       'photoLocationStrategy': serializer.toJson<String>(photoLocationStrategy),
       'nearestAssignDistanceMeters': serializer.toJson<double>(
@@ -6301,6 +6336,7 @@ class AppSettingsEntry extends DataClass
     double? cameraMaxZoom,
     bool? cameraGridEnabled,
     bool? cameraDiagonalsEnabled,
+    bool? mapShowPlanRoute,
     double? referenceImageScale,
     String? photoLocationStrategy,
     double? nearestAssignDistanceMeters,
@@ -6363,6 +6399,7 @@ class AppSettingsEntry extends DataClass
     cameraGridEnabled: cameraGridEnabled ?? this.cameraGridEnabled,
     cameraDiagonalsEnabled:
         cameraDiagonalsEnabled ?? this.cameraDiagonalsEnabled,
+    mapShowPlanRoute: mapShowPlanRoute ?? this.mapShowPlanRoute,
     referenceImageScale: referenceImageScale ?? this.referenceImageScale,
     photoLocationStrategy: photoLocationStrategy ?? this.photoLocationStrategy,
     nearestAssignDistanceMeters:
@@ -6465,6 +6502,9 @@ class AppSettingsEntry extends DataClass
       cameraDiagonalsEnabled: data.cameraDiagonalsEnabled.present
           ? data.cameraDiagonalsEnabled.value
           : this.cameraDiagonalsEnabled,
+      mapShowPlanRoute: data.mapShowPlanRoute.present
+          ? data.mapShowPlanRoute.value
+          : this.mapShowPlanRoute,
       referenceImageScale: data.referenceImageScale.present
           ? data.referenceImageScale.value
           : this.referenceImageScale,
@@ -6631,6 +6671,7 @@ class AppSettingsEntry extends DataClass
           ..write('cameraMaxZoom: $cameraMaxZoom, ')
           ..write('cameraGridEnabled: $cameraGridEnabled, ')
           ..write('cameraDiagonalsEnabled: $cameraDiagonalsEnabled, ')
+          ..write('mapShowPlanRoute: $mapShowPlanRoute, ')
           ..write('referenceImageScale: $referenceImageScale, ')
           ..write('photoLocationStrategy: $photoLocationStrategy, ')
           ..write('nearestAssignDistanceMeters: $nearestAssignDistanceMeters, ')
@@ -6712,6 +6753,7 @@ class AppSettingsEntry extends DataClass
     cameraMaxZoom,
     cameraGridEnabled,
     cameraDiagonalsEnabled,
+    mapShowPlanRoute,
     referenceImageScale,
     photoLocationStrategy,
     nearestAssignDistanceMeters,
@@ -6776,6 +6818,7 @@ class AppSettingsEntry extends DataClass
           other.cameraMaxZoom == this.cameraMaxZoom &&
           other.cameraGridEnabled == this.cameraGridEnabled &&
           other.cameraDiagonalsEnabled == this.cameraDiagonalsEnabled &&
+          other.mapShowPlanRoute == this.mapShowPlanRoute &&
           other.referenceImageScale == this.referenceImageScale &&
           other.photoLocationStrategy == this.photoLocationStrategy &&
           other.nearestAssignDistanceMeters ==
@@ -6850,6 +6893,7 @@ class AppSettingsEntriesCompanion extends UpdateCompanion<AppSettingsEntry> {
   final Value<double> cameraMaxZoom;
   final Value<bool> cameraGridEnabled;
   final Value<bool> cameraDiagonalsEnabled;
+  final Value<bool> mapShowPlanRoute;
   final Value<double> referenceImageScale;
   final Value<String> photoLocationStrategy;
   final Value<double> nearestAssignDistanceMeters;
@@ -6911,6 +6955,7 @@ class AppSettingsEntriesCompanion extends UpdateCompanion<AppSettingsEntry> {
     this.cameraMaxZoom = const Value.absent(),
     this.cameraGridEnabled = const Value.absent(),
     this.cameraDiagonalsEnabled = const Value.absent(),
+    this.mapShowPlanRoute = const Value.absent(),
     this.referenceImageScale = const Value.absent(),
     this.photoLocationStrategy = const Value.absent(),
     this.nearestAssignDistanceMeters = const Value.absent(),
@@ -6973,6 +7018,7 @@ class AppSettingsEntriesCompanion extends UpdateCompanion<AppSettingsEntry> {
     this.cameraMaxZoom = const Value.absent(),
     this.cameraGridEnabled = const Value.absent(),
     this.cameraDiagonalsEnabled = const Value.absent(),
+    this.mapShowPlanRoute = const Value.absent(),
     this.referenceImageScale = const Value.absent(),
     this.photoLocationStrategy = const Value.absent(),
     this.nearestAssignDistanceMeters = const Value.absent(),
@@ -7035,6 +7081,7 @@ class AppSettingsEntriesCompanion extends UpdateCompanion<AppSettingsEntry> {
     Expression<double>? cameraMaxZoom,
     Expression<bool>? cameraGridEnabled,
     Expression<bool>? cameraDiagonalsEnabled,
+    Expression<bool>? mapShowPlanRoute,
     Expression<double>? referenceImageScale,
     Expression<String>? photoLocationStrategy,
     Expression<double>? nearestAssignDistanceMeters,
@@ -7099,6 +7146,7 @@ class AppSettingsEntriesCompanion extends UpdateCompanion<AppSettingsEntry> {
       if (cameraGridEnabled != null) 'camera_grid_enabled': cameraGridEnabled,
       if (cameraDiagonalsEnabled != null)
         'camera_diagonals_enabled': cameraDiagonalsEnabled,
+      if (mapShowPlanRoute != null) 'map_show_plan_route': mapShowPlanRoute,
       if (referenceImageScale != null)
         'reference_image_scale': referenceImageScale,
       if (photoLocationStrategy != null)
@@ -7201,6 +7249,7 @@ class AppSettingsEntriesCompanion extends UpdateCompanion<AppSettingsEntry> {
     Value<double>? cameraMaxZoom,
     Value<bool>? cameraGridEnabled,
     Value<bool>? cameraDiagonalsEnabled,
+    Value<bool>? mapShowPlanRoute,
     Value<double>? referenceImageScale,
     Value<String>? photoLocationStrategy,
     Value<double>? nearestAssignDistanceMeters,
@@ -7265,6 +7314,7 @@ class AppSettingsEntriesCompanion extends UpdateCompanion<AppSettingsEntry> {
       cameraGridEnabled: cameraGridEnabled ?? this.cameraGridEnabled,
       cameraDiagonalsEnabled:
           cameraDiagonalsEnabled ?? this.cameraDiagonalsEnabled,
+      mapShowPlanRoute: mapShowPlanRoute ?? this.mapShowPlanRoute,
       referenceImageScale: referenceImageScale ?? this.referenceImageScale,
       photoLocationStrategy:
           photoLocationStrategy ?? this.photoLocationStrategy,
@@ -7388,6 +7438,9 @@ class AppSettingsEntriesCompanion extends UpdateCompanion<AppSettingsEntry> {
       map['camera_diagonals_enabled'] = Variable<bool>(
         cameraDiagonalsEnabled.value,
       );
+    }
+    if (mapShowPlanRoute.present) {
+      map['map_show_plan_route'] = Variable<bool>(mapShowPlanRoute.value);
     }
     if (referenceImageScale.present) {
       map['reference_image_scale'] = Variable<double>(
@@ -7625,6 +7678,7 @@ class AppSettingsEntriesCompanion extends UpdateCompanion<AppSettingsEntry> {
           ..write('cameraMaxZoom: $cameraMaxZoom, ')
           ..write('cameraGridEnabled: $cameraGridEnabled, ')
           ..write('cameraDiagonalsEnabled: $cameraDiagonalsEnabled, ')
+          ..write('mapShowPlanRoute: $mapShowPlanRoute, ')
           ..write('referenceImageScale: $referenceImageScale, ')
           ..write('photoLocationStrategy: $photoLocationStrategy, ')
           ..write('nearestAssignDistanceMeters: $nearestAssignDistanceMeters, ')
@@ -10567,6 +10621,7 @@ typedef $$AppSettingsEntriesTableCreateCompanionBuilder =
       Value<double> cameraMaxZoom,
       Value<bool> cameraGridEnabled,
       Value<bool> cameraDiagonalsEnabled,
+      Value<bool> mapShowPlanRoute,
       Value<double> referenceImageScale,
       Value<String> photoLocationStrategy,
       Value<double> nearestAssignDistanceMeters,
@@ -10630,6 +10685,7 @@ typedef $$AppSettingsEntriesTableUpdateCompanionBuilder =
       Value<double> cameraMaxZoom,
       Value<bool> cameraGridEnabled,
       Value<bool> cameraDiagonalsEnabled,
+      Value<bool> mapShowPlanRoute,
       Value<double> referenceImageScale,
       Value<String> photoLocationStrategy,
       Value<double> nearestAssignDistanceMeters,
@@ -10738,6 +10794,11 @@ class $$AppSettingsEntriesTableFilterComposer
 
   ColumnFilters<bool> get cameraDiagonalsEnabled => $composableBuilder(
     column: $table.cameraDiagonalsEnabled,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get mapShowPlanRoute => $composableBuilder(
+    column: $table.mapShowPlanRoute,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -11047,6 +11108,11 @@ class $$AppSettingsEntriesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get mapShowPlanRoute => $composableBuilder(
+    column: $table.mapShowPlanRoute,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<double> get referenceImageScale => $composableBuilder(
     column: $table.referenceImageScale,
     builder: (column) => ColumnOrderings(column),
@@ -11346,6 +11412,11 @@ class $$AppSettingsEntriesTableAnnotationComposer
 
   GeneratedColumn<bool> get cameraDiagonalsEnabled => $composableBuilder(
     column: $table.cameraDiagonalsEnabled,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get mapShowPlanRoute => $composableBuilder(
+    column: $table.mapShowPlanRoute,
     builder: (column) => column,
   );
 
@@ -11650,6 +11721,7 @@ class $$AppSettingsEntriesTableTableManager
                 Value<double> cameraMaxZoom = const Value.absent(),
                 Value<bool> cameraGridEnabled = const Value.absent(),
                 Value<bool> cameraDiagonalsEnabled = const Value.absent(),
+                Value<bool> mapShowPlanRoute = const Value.absent(),
                 Value<double> referenceImageScale = const Value.absent(),
                 Value<String> photoLocationStrategy = const Value.absent(),
                 Value<double> nearestAssignDistanceMeters =
@@ -11720,6 +11792,7 @@ class $$AppSettingsEntriesTableTableManager
                 cameraMaxZoom: cameraMaxZoom,
                 cameraGridEnabled: cameraGridEnabled,
                 cameraDiagonalsEnabled: cameraDiagonalsEnabled,
+                mapShowPlanRoute: mapShowPlanRoute,
                 referenceImageScale: referenceImageScale,
                 photoLocationStrategy: photoLocationStrategy,
                 nearestAssignDistanceMeters: nearestAssignDistanceMeters,
@@ -11784,6 +11857,7 @@ class $$AppSettingsEntriesTableTableManager
                 Value<double> cameraMaxZoom = const Value.absent(),
                 Value<bool> cameraGridEnabled = const Value.absent(),
                 Value<bool> cameraDiagonalsEnabled = const Value.absent(),
+                Value<bool> mapShowPlanRoute = const Value.absent(),
                 Value<double> referenceImageScale = const Value.absent(),
                 Value<String> photoLocationStrategy = const Value.absent(),
                 Value<double> nearestAssignDistanceMeters =
@@ -11854,6 +11928,7 @@ class $$AppSettingsEntriesTableTableManager
                 cameraMaxZoom: cameraMaxZoom,
                 cameraGridEnabled: cameraGridEnabled,
                 cameraDiagonalsEnabled: cameraDiagonalsEnabled,
+                mapShowPlanRoute: mapShowPlanRoute,
                 referenceImageScale: referenceImageScale,
                 photoLocationStrategy: photoLocationStrategy,
                 nearestAssignDistanceMeters: nearestAssignDistanceMeters,

@@ -194,6 +194,7 @@ class AppSettings {
     this.cameraMaxZoom = 5,
     this.cameraGridEnabled = false,
     this.cameraDiagonalsEnabled = false,
+    this.mapShowPlanRoute = true,
     this.referenceImageScale = 1,
     this.photoLocationStrategy = PhotoLocationStrategy.askOnFirstCapture,
     this.nearestAssignDistanceMeters = 350,
@@ -254,6 +255,10 @@ class AppSettings {
   final double cameraMaxZoom;
   final bool cameraGridEnabled;
   final bool cameraDiagonalsEnabled;
+
+  /// Draws each group's itinerary (in plan order) on the plan and map tab
+  /// maps.
+  final bool mapShowPlanRoute;
   final double referenceImageScale;
   final PhotoLocationStrategy photoLocationStrategy;
   final double nearestAssignDistanceMeters;
@@ -332,6 +337,7 @@ class AppSettings {
     double? cameraMaxZoom,
     bool? cameraGridEnabled,
     bool? cameraDiagonalsEnabled,
+    bool? mapShowPlanRoute,
     double? referenceImageScale,
     PhotoLocationStrategy? photoLocationStrategy,
     double? nearestAssignDistanceMeters,
@@ -395,6 +401,7 @@ class AppSettings {
       cameraGridEnabled: cameraGridEnabled ?? this.cameraGridEnabled,
       cameraDiagonalsEnabled:
           cameraDiagonalsEnabled ?? this.cameraDiagonalsEnabled,
+      mapShowPlanRoute: mapShowPlanRoute ?? this.mapShowPlanRoute,
       referenceImageScale: referenceImageScale ?? this.referenceImageScale,
       photoLocationStrategy:
           photoLocationStrategy ?? this.photoLocationStrategy,

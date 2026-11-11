@@ -301,8 +301,18 @@ void main() {
             .color,
         AppColors.border,
       );
+      // The layer of point markers (route order labels are a separate
+      // layer); the selected point is drawn last, on top.
+      final pointLayer = tester
+          .widgetList<MarkerLayer>(find.byType(MarkerLayer))
+          .firstWhere(
+            (layer) => layer.markers.any(
+              (marker) =>
+                  marker.key.toString().contains('plan-map-marker-point-'),
+            ),
+          );
       expect(
-        tester.widget<MarkerLayer>(find.byType(MarkerLayer)).markers.last.key,
+        pointLayer.markers.last.key,
         const ValueKey('plan-map-marker-point-a'),
       );
 

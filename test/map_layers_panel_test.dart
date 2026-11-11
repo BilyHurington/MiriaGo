@@ -215,6 +215,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     for (final id in const [
       'thumbnails',
+      'plan-route',
       'group-areas',
       'hide-completed',
       'clustering',
@@ -232,5 +233,14 @@ void main() {
     expect(settings.mapShowGroupAreas, isFalse);
     expect(settings.mapShowThumbnailMarkers, isTrue);
     expect(find.byType(PolygonLayer), findsNothing);
+
+    // The itinerary is on by default and can be hidden. Order numbers only
+    // show from zoom 16 (this map opens at 15).
+    expect(find.byKey(const ValueKey('plan-route-lines')), findsOneWidget);
+    expect(find.byKey(const ValueKey('plan-route-order-labels')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('map-layer-toggle-plan-route')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(settings.mapShowPlanRoute, isFalse);
+    expect(find.byKey(const ValueKey('plan-route-lines')), findsNothing);
   });
 }

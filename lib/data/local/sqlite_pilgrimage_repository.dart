@@ -108,6 +108,7 @@ class SqlitePilgrimageRepository implements PilgrimageRepository {
       cameraMaxZoom: row.cameraMaxZoom.clamp(1.0, 20.0),
       cameraGridEnabled: row.cameraGridEnabled,
       cameraDiagonalsEnabled: row.cameraDiagonalsEnabled,
+      mapShowPlanRoute: row.mapShowPlanRoute,
       referenceImageScale: row.referenceImageScale.clamp(0.8, 1.0),
       photoLocationStrategy: _photoLocationStrategyFromName(
         row.photoLocationStrategy,
@@ -1355,6 +1356,7 @@ class SqlitePilgrimageRepository implements PilgrimageRepository {
             cameraMaxZoom: Value(settings.cameraMaxZoom.clamp(1.0, 20.0)),
             cameraGridEnabled: Value(settings.cameraGridEnabled),
             cameraDiagonalsEnabled: Value(settings.cameraDiagonalsEnabled),
+            mapShowPlanRoute: Value(settings.mapShowPlanRoute),
             referenceImageScale: Value(
               settings.referenceImageScale.clamp(0.8, 1.0),
             ),

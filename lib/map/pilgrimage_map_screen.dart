@@ -30,6 +30,7 @@ import '../widgets/map_thumbnail_marker.dart';
 import 'navigation_route_confirm_screen.dart';
 import 'map_navigation_launcher.dart';
 import 'map_layers_panel.dart';
+import 'plan_route_layer.dart';
 import 'map_marker_clustering.dart';
 import 'map_tile_config.dart';
 import 'map_location_tracker.dart';
@@ -188,6 +189,15 @@ class _PilgrimageMapScreenState extends State<PilgrimageMapScreen>
             onChanged: (value) => _updateSettings(
               (s) => s.copyWith(mapShowThumbnailMarkers: value),
             ),
+          ),
+          MapLayerToggle(
+            id: 'plan-route',
+            label: '行程路线',
+            description: '按计划顺序连接各片区的点位',
+            icon: LucideIcons.route,
+            value: settings.mapShowPlanRoute,
+            onChanged: (value) =>
+                _updateSettings((s) => s.copyWith(mapShowPlanRoute: value)),
           ),
           MapLayerToggle(
             id: 'group-areas',
@@ -678,6 +688,12 @@ class _PilgrimageMapScreenState extends State<PilgrimageMapScreen>
       positionedPoints,
       isSelected: (point) => point.id == selectedPoint?.id,
     );
+    final planRoute = widget.settings.mapShowPlanRoute
+        ? buildPlanRoute(
+            groups,
+            completedPointIds: _controller.completedPointIds,
+          )
+        : null;
     final overlapPoints = <PilgrimagePoint>[];
     for (final pointId in _overlapPointBrowser?.pointIds ?? const <String>[]) {
       final point = _controller.pointById(pointId);
@@ -720,6 +736,7 @@ class _PilgrimageMapScreenState extends State<PilgrimageMapScreen>
                         .toDouble(),
                   ),
                 ),
+              if (planRoute != null) PlanRouteLayer(route: planRoute),
               ValueListenableBuilder<LatLngBounds?>(
                 valueListenable: _visibleBoundsNotifier,
                 builder: (context, visibleBounds, _) {
@@ -886,6 +903,15 @@ class _PilgrimageMapScreenState extends State<PilgrimageMapScreen>
                   );
                 },
               ),
+              // Thumbnail markers keep their numbers on the small pins.
+              if (planRoute != null)
+                PlanRouteOrderLabels(
+                  route: planRoute,
+                  markerSize: scaledMapMarkerDimension(
+                    _showThumbnailMarkers ? 24 : 38,
+                    widget.settings.mapMarkerScale,
+                  ),
+                ),
               configuredMapAttribution(widget.settings),
             ],
           ),

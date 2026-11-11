@@ -17,6 +17,7 @@ import '../records/point_visit_records_screen.dart';
 import '../records/visit_record_detail_screen.dart';
 import '../map/map_marker_scale.dart';
 import '../map/map_tile_config.dart';
+import '../map/plan_route_layer.dart';
 import '../map/map_location_tracker.dart';
 import '../utils/selected_item_order.dart';
 import 'add_points_screen.dart';
@@ -1353,6 +1354,17 @@ class _PlanInlineMapState extends State<_PlanInlineMap> {
       widget.group.points.where((point) => point.hasCoordinate),
       isSelected: (point) => point.id == widget.selectedPointId,
     );
+    final planRoute = widget.settings.mapShowPlanRoute
+        ? buildPlanRoute(
+            [widget.group],
+            completedPointIds: widget.completedPointIds,
+            // Matches this map's point markers.
+            colorAt: (_) => configuredMapRouteColor(
+              widget.settings,
+              dark: AppColors.isDark,
+            ),
+          )
+        : null;
 
     return SizedBox(
       height: widget.height,
@@ -1380,6 +1392,7 @@ class _PlanInlineMapState extends State<_PlanInlineMap> {
                 ),
                 children: [
                   configuredMapTileLayer(widget.settings),
+                  if (planRoute != null) PlanRouteLayer(route: planRoute),
                   MarkerLayer(
                     markers: [
                       for (final point in mapPoints)
@@ -1434,6 +1447,14 @@ class _PlanInlineMapState extends State<_PlanInlineMap> {
                         ),
                     ],
                   ),
+                  if (planRoute != null)
+                    PlanRouteOrderLabels(
+                      route: planRoute,
+                      markerSize: scaledMapMarkerDimension(
+                        28,
+                        widget.settings.mapMarkerScale,
+                      ),
+                    ),
                   configuredMapAttribution(widget.settings),
                 ],
               ),

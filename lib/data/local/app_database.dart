@@ -118,6 +118,8 @@ class AppSettingsEntries extends Table {
       boolean().withDefault(const Constant(false))();
   BoolColumn get cameraDiagonalsEnabled =>
       boolean().withDefault(const Constant(false))();
+  BoolColumn get mapShowPlanRoute =>
+      boolean().withDefault(const Constant(true))();
   RealColumn get referenceImageScale =>
       real().withDefault(const Constant(1.0))();
   TextColumn get photoLocationStrategy =>
@@ -225,7 +227,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 50;
+  int get schemaVersion => 51;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -764,6 +766,12 @@ class AppDatabase extends _$AppDatabase {
         await addColumnIfMissing(
           appSettingsEntries,
           appSettingsEntries.importMapShowGroupAreas,
+        );
+      }
+      if (from < 51) {
+        await addColumnIfMissing(
+          appSettingsEntries,
+          appSettingsEntries.mapShowPlanRoute,
         );
       }
       if (from < 50) {

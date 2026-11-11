@@ -218,6 +218,7 @@ impl DesktopDatabase {
                   camera_max_zoom REAL NOT NULL DEFAULT 5.0,
                   camera_grid_enabled INTEGER NOT NULL DEFAULT 0,
                   camera_diagonals_enabled INTEGER NOT NULL DEFAULT 0,
+                  map_show_plan_route INTEGER NOT NULL DEFAULT 1,
                   reference_image_scale REAL NOT NULL DEFAULT 1.0,
                   nearest_assign_distance_meters REAL NOT NULL DEFAULT 350.0,
                   theme_palette TEXT NOT NULL DEFAULT 'classicGreen',
@@ -451,6 +452,7 @@ impl DesktopDatabase {
             ("import_map_show_group_areas", "INTEGER NOT NULL DEFAULT 0"),
             ("camera_grid_enabled", "INTEGER NOT NULL DEFAULT 0"),
             ("camera_diagonals_enabled", "INTEGER NOT NULL DEFAULT 0"),
+            ("map_show_plan_route", "INTEGER NOT NULL DEFAULT 1"),
             ("record_compare_mode", "TEXT NOT NULL DEFAULT 'stacked'"),
             (
                 "comparison_export_config_migrated",
@@ -672,7 +674,8 @@ impl DesktopDatabase {
                         map_show_group_areas,
                         import_map_show_thumbnail_markers,
                         import_map_show_group_areas,
-                        record_compare_mode, camera_grid_enabled, camera_diagonals_enabled
+                        record_compare_mode, camera_grid_enabled, camera_diagonals_enabled,
+                        map_show_plan_route
                  FROM app_settings WHERE id = 'default'",
                 [],
                 |row| {
@@ -745,6 +748,7 @@ impl DesktopDatabase {
                     settings["recordCompareMode"] = json!(row.get::<_, String>(55)?);
                     settings["cameraGridEnabled"] = json!(row.get::<_, bool>(56)?);
                     settings["cameraDiagonalsEnabled"] = json!(row.get::<_, bool>(57)?);
+                    settings["mapShowPlanRoute"] = json!(row.get::<_, bool>(58)?);
                     Ok(settings)
                 },
             )
@@ -1106,8 +1110,9 @@ fn insert_settings(tx: &Transaction<'_>, settings: Option<&Value>) -> Result<(),
            map_show_group_areas,
            import_map_show_thumbnail_markers,
            import_map_show_group_areas,
-           record_compare_mode, camera_grid_enabled, camera_diagonals_enabled
-         ) VALUES ('default', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45, ?46, ?47, ?48, ?49, ?50, ?51, ?52, ?53, ?54, ?55, ?56, ?57, ?58)",
+           record_compare_mode, camera_grid_enabled, camera_diagonals_enabled,
+           map_show_plan_route
+         ) VALUES ('default', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45, ?46, ?47, ?48, ?49, ?50, ?51, ?52, ?53, ?54, ?55, ?56, ?57, ?58, ?59)",
         params![
             f64_value(settings, "uiScale", 1.0),
             string_value(settings, "cameraCaptureAspectRatio", "auto"),
@@ -1184,6 +1189,7 @@ fn insert_settings(tx: &Transaction<'_>, settings: Option<&Value>) -> Result<(),
             string_value(settings, "recordCompareMode", "stacked"),
             bool_value(settings, "cameraGridEnabled", false),
             bool_value(settings, "cameraDiagonalsEnabled", false),
+            bool_value(settings, "mapShowPlanRoute", true),
         ],
     )
     .map_err(|error| error.to_string())?;
@@ -1385,6 +1391,7 @@ fn default_settings_json() -> Value {
         "cameraMaxZoom": 5.0,
         "cameraGridEnabled": false,
         "cameraDiagonalsEnabled": false,
+        "mapShowPlanRoute": true,
         "referenceImageScale": 1.0,
         "nearestAssignDistanceMeters": 350.0,
         "themePalette": "classicGreen",
@@ -1555,6 +1562,7 @@ mod tests {
                 "referenceImageScale": 1.2,
                 "cameraGridEnabled": true,
                 "cameraDiagonalsEnabled": true,
+                "mapShowPlanRoute": false,
                 "photoLocationStrategy": "waitOnConfirmation",
                 "nearestAssignDistanceMeters": 420.0,
                 "themePalette": "aurora",
@@ -1975,6 +1983,7 @@ mod tests {
                 ("record_compare_mode", "recordCompareMode"),
                 ("camera_grid_enabled", "cameraGridEnabled"),
                 ("camera_diagonals_enabled", "cameraDiagonalsEnabled"),
+                ("map_show_plan_route", "mapShowPlanRoute"),
             ] {
                 database
                     .connection

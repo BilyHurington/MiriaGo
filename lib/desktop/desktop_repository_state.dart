@@ -76,6 +76,7 @@ Map<String, Object?> _settingsJson(AppSettings settings) {
     'cameraMaxZoom': settings.cameraMaxZoom,
     'cameraGridEnabled': settings.cameraGridEnabled,
     'cameraDiagonalsEnabled': settings.cameraDiagonalsEnabled,
+    'mapShowPlanRoute': settings.mapShowPlanRoute,
     'referenceImageScale': settings.referenceImageScale,
     'photoLocationStrategy': settings.photoLocationStrategy.name,
     'nearestAssignDistanceMeters': settings.nearestAssignDistanceMeters,
@@ -154,6 +155,7 @@ AppSettings _settingsFromJson(Map<String, Object?> json) {
     cameraMaxZoom: _doubleValue(json['cameraMaxZoom']) ?? 5,
     cameraGridEnabled: json['cameraGridEnabled'] == true,
     cameraDiagonalsEnabled: json['cameraDiagonalsEnabled'] == true,
+    mapShowPlanRoute: _boolValue(json['mapShowPlanRoute']) ?? true,
     referenceImageScale: _doubleValue(json['referenceImageScale']) ?? 1,
     photoLocationStrategy:
         _enumByName(
