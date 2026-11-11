@@ -540,6 +540,12 @@ class _InAppNavigationScreenState extends State<InAppNavigationScreen>
         : 0;
     if (_offRouteSamples >= 3) {
       _reroute();
+    } else if (_routeOffline &&
+        (_lastRerouteAt == null ||
+            DateTime.now().difference(_lastRerouteAt!) >=
+                _offlineRetryInterval)) {
+      // Back online? Replace the cached route with a real one.
+      _reroute();
     }
 
     final target = _currentTarget;
@@ -648,6 +654,9 @@ class _InAppNavigationScreenState extends State<InAppNavigationScreen>
   }
 
   static const _userStepBrowseHold = Duration(seconds: 6);
+
+  /// How often an offline route tries the routing service again.
+  static const _offlineRetryInterval = Duration(seconds: 60);
 
   void _showStepPage(int index, {required bool animate}) {
     if (!_stepController.hasClients) return;

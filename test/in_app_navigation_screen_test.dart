@@ -42,6 +42,7 @@ void main() {
     NavigationRoute? route,
     LatLng? initialLocation,
     RouteLegCache? routeLegCache,
+    bool initialRouteOffline = false,
   }) async {
     final selected = startPoint ?? point;
     await tester.binding.setSurfaceSize(const Size(390, 844));
@@ -62,6 +63,7 @@ void main() {
                     point: selected,
                     routeClient: routeClient,
                     routeLegCache: routeLegCache,
+                    initialRouteOffline: initialRouteOffline,
                     settings: settings,
                     initialRoute: route ?? _testRoute(selected, stops),
                     initialLocation: initialLocation ?? _testStart(selected),
@@ -691,6 +693,34 @@ void main() {
     expect(
       find.byKey(const ValueKey('in-app-navigation-offline')),
       findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox());
+    await positions.close();
+  });
+
+  testWidgets('an offline route is replaced once the service answers', (
+    tester,
+  ) async {
+    final positions = StreamController<NavigationLocationSample>.broadcast(
+      sync: true,
+    );
+    final routes = _RecordingRouteClient();
+    await pumpScreen(
+      tester,
+      locationStream: positions.stream,
+      routeClient: routes,
+      initialRouteOffline: true,
+    );
+    expect(
+      find.byKey(const ValueKey('in-app-navigation-offline')),
+      findsOneWidget,
+    );
+    positions.add(NavigationLocationSample(position: _testStart(point)));
+    await tester.pumpAndSettle();
+    expect(routes.requests, hasLength(1));
+    expect(
+      find.byKey(const ValueKey('in-app-navigation-offline')),
+      findsNothing,
     );
     await tester.pumpWidget(const SizedBox());
     await positions.close();
