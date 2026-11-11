@@ -107,3 +107,9 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
+
+dependency_overrides:
+  # Fixes a crash when an offline map download is deleted while running;
+  # see third_party/maplibre_ios/PATCHES.md.
+  maplibre_ios:
+    path: third_party/maplibre_ios
