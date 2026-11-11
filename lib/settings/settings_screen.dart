@@ -417,42 +417,78 @@ class _SettingsScreenState extends State<SettingsScreen> {
     required String? Function(String value) validator,
     required ValueChanged<String> onSaved,
   }) async {
-    final controller = TextEditingController(text: initialValue);
-    final formKey = GlobalKey<FormState>();
     final result = await showDialog<String>(
       context: context,
-      builder: (context) {
-        return AppInputDialog(
-          title: title,
-          content: Form(
-            key: formKey,
-            child: AppDialogField(
-              label: 'URL 地址',
-              child: TextFormField(
-                onTapOutside: dismissKeyboardOnTapOutside,
-                controller: controller,
-                autofocus: true,
-                decoration: appDialogInputDecoration(helperText: helperText),
-                keyboardType: TextInputType.url,
-                validator: (value) => validator(value ?? ''),
-              ),
-            ),
-          ),
-          confirmLabel: '保存',
-          onConfirm: () {
-            if (!formKey.currentState!.validate()) {
-              return;
-            }
-            Navigator.of(context).pop(controller.text);
-          },
-        );
-      },
+      builder: (context) => _UrlInputDialog(
+        title: title,
+        initialValue: initialValue,
+        helperText: helperText,
+        validator: validator,
+      ),
     );
-    controller.dispose();
     if (result == null) {
       return;
     }
     onSaved(result);
+  }
+}
+
+/// Owns its text controller, so the field can still build during the
+/// closing animation (disposing it right after the dialog returned did not
+/// wait for that).
+class _UrlInputDialog extends StatefulWidget {
+  const _UrlInputDialog({
+    required this.title,
+    required this.initialValue,
+    required this.helperText,
+    required this.validator,
+  });
+
+  final String title;
+  final String initialValue;
+  final String helperText;
+  final String? Function(String value) validator;
+
+  @override
+  State<_UrlInputDialog> createState() => _UrlInputDialogState();
+}
+
+class _UrlInputDialogState extends State<_UrlInputDialog> {
+  late final _controller = TextEditingController(text: widget.initialValue);
+  final _formKey = GlobalKey<FormState>();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AppInputDialog(
+      title: widget.title,
+      content: Form(
+        key: _formKey,
+        child: AppDialogField(
+          label: 'URL 地址',
+          child: TextFormField(
+            onTapOutside: dismissKeyboardOnTapOutside,
+            controller: _controller,
+            autofocus: true,
+            decoration: appDialogInputDecoration(helperText: widget.helperText),
+            keyboardType: TextInputType.url,
+            validator: (value) => widget.validator(value ?? ''),
+          ),
+        ),
+      ),
+      confirmLabel: '保存',
+      onConfirm: () {
+        if (!_formKey.currentState!.validate()) {
+          return;
+        }
+        Navigator.of(context).pop(_controller.text);
+      },
+    );
   }
 }
 

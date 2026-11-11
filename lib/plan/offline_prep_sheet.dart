@@ -137,7 +137,8 @@ class _OfflinePrepSheetState extends State<OfflinePrepSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final maxHeight = MediaQuery.sizeOf(context).height * 0.86;
+    // Leaves room above to tap and close it.
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.78;
     return SafeArea(
       top: false,
       child: ConstrainedBox(

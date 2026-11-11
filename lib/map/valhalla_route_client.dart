@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
@@ -151,7 +152,8 @@ class ValhallaRouteClient {
     } on TimeoutException {
       throw const ValhallaRouteException('路径规划服务响应超时，请稍后重试', unreachable: true);
     } on Object catch (error) {
-      throw ValhallaRouteException('无法连接路径规划服务：$error', unreachable: true);
+      debugPrint('Route request failed: $error');
+      throw const ValhallaRouteException('无法连接路径规划服务，请检查网络', unreachable: true);
     }
 
     if (response.statusCode == 429) {

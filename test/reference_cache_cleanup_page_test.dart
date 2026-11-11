@@ -120,7 +120,7 @@ void main() {
     }
 
     await settleFileReads();
-    expect(find.text('清理参考图缓存'), findsOneWidget);
+    expect(find.text('清除缓存'), findsOneWidget);
     // Nothing is selected until the user chooses: cleaning deletes files.
     expect(find.text('已选 0 个，共 2 个'), findsOneWidget);
     expect(find.text('6 KB'), findsOneWidget);

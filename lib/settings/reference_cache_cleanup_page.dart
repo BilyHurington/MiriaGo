@@ -161,7 +161,7 @@ class _ReferenceCacheCleanupPageState extends State<ReferenceCacheCleanupPage> {
         toolbarHeight: 56,
         titleSpacing: 0,
         leading: const AppBackButton(),
-        title: Text('清理参考图缓存', style: _text(20, bold: true)),
+        title: Text('清除缓存', style: _text(20, bold: true)),
       ),
       body: FutureBuilder<List<PilgrimagePlan>>(
         future: _plansFuture,
