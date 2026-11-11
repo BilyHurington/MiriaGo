@@ -14,8 +14,18 @@ bool hasAnyReferenceImage(PilgrimagePoint point) {
       _hasNonEmptyPath(point.referenceFullImagePath);
 }
 
+/// Whether the point's reference image is the user's own (uploaded in the
+/// app, or bundled as one in a plan package) rather than a remote image.
+///
+/// Uploaded images live in the user-reference folders, and uploading clears
+/// the point's image URL. A manual point with an image URL is a remote
+/// reference even once its thumbnail is cached: plan packages (e.g. from
+/// Google My Maps) carry such points, and treating the cached thumbnail as an
+/// upload hid the URL, so the full image could not open or be cached.
 bool isLocalUploadedReference(PilgrimagePoint point) {
+  final url = point.referenceImageUrl?.trim();
   if (point.source == PointSource.manual &&
+      (url == null || url.isEmpty) &&
       (_hasNonEmptyPath(point.referenceThumbnailPath) ||
           _hasNonEmptyPath(point.referenceFullImagePath))) {
     return true;
