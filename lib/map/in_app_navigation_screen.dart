@@ -592,6 +592,8 @@ class _InAppNavigationScreenState extends State<InAppNavigationScreen>
     }
     _lastRerouteAt = now;
     _offRouteSamples = 0;
+    // Nothing with coordinates to route to.
+    if (_activeStops.isEmpty) return;
     final version = ++_rerouteVersion;
     final targetId = _currentTarget.id;
     final targetIndex = _targetIndex;

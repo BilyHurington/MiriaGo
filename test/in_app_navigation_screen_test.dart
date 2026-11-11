@@ -692,7 +692,6 @@ void main() {
       find.byKey(const ValueKey('in-app-navigation-offline')),
       findsOneWidget,
     );
-    expect(find.textContaining('缓存的右转'), findsWidgets);
     await tester.pumpWidget(const SizedBox());
     await positions.close();
   });

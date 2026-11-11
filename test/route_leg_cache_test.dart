@@ -312,8 +312,24 @@ void main() {
       final first = route.legs.first;
       expect(route.shape[first.endShapeIndex], b.position);
       expect(route.legs.last.startShapeIndex, first.endShapeIndex);
-      expect(route.maneuvers.first.type, 1);
-      expect(route.maneuvers.first.instruction, contains('离线'));
+      // Joined on the leg's second segment, between its 2nd and 3rd point.
+      const joined = LatLng(35.0001, 135.0005);
+      expect(route.shape[1].latitude, closeTo(joined.latitude, 1e-9));
+      expect(route.shape[1].longitude, closeTo(joined.longitude, 1e-9));
+      expect(first.endShapeIndex, 3);
+      expect(first.maneuverCount, 3);
+      final joinedManeuvers = route.maneuvers.take(3).toList();
+      expect(joinedManeuvers.map((m) => m.type), [1, 8, 4]);
+      expect(joinedManeuvers[0].instruction, contains('至道路'));
+      expect(joinedManeuvers.map((m) => (m.beginShapeIndex, m.endShapeIndex)), [
+        (0, 1),
+        (1, 3),
+        (3, 3),
+      ]);
+      // The cut "Turn left." became a neutral continue, with its own length.
+      expect(joinedManeuvers[1].instruction, '沿道路继续前行');
+      expect(joinedManeuvers[1].distanceKm, closeTo(0.256, 0.005));
+      expect(route.legs.last.firstManeuverIndex, 3);
       for (final maneuver in route.maneuvers) {
         expect(maneuver.endShapeIndex, lessThan(route.shape.length));
         expect(
@@ -327,6 +343,35 @@ void main() {
         route.maneuvers[second.firstManeuverIndex].beginShapeIndex,
         second.startShapeIndex,
       );
+    });
+
+    test('joining near the end of a leg still arrives', () async {
+      final cache = await cacheWith([leg(a.position, b.position)]);
+      const start = LatLng(35.0021, 135.0001);
+      final route = offlineRouteFromCache(
+        start: start,
+        stops: [b.position],
+        cache: cache,
+      )!;
+      expect(route.shape.first, start);
+      expect(route.shape.last, b.position);
+      expect(route.shape, hasLength(3));
+      expect(route.maneuvers.map((m) => m.type), [1, 8, 4]);
+      expect(route.maneuvers.last.beginShapeIndex, 2);
+    });
+
+    test('no connector when already on the cached path', () async {
+      final cache = await cacheWith([leg(a.position, b.position)]);
+      const start = LatLng(35.001, 135.0005);
+      final route = offlineRouteFromCache(
+        start: start,
+        stops: [b.position],
+        cache: cache,
+      )!;
+      expect(route.shape.first, start);
+      expect(route.maneuvers.first.type, 8);
+      expect(route.maneuvers.first.beginShapeIndex, 0);
+      expect(route.maneuvers.last.type, 4);
     });
 
     test('walks straight to a near first stop without a cached leg', () async {

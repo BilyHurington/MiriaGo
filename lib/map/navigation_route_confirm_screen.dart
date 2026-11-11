@@ -137,6 +137,9 @@ class _NavigationRouteConfirmScreenState
 
   /// The route was built from cached legs (no routing service).
   var _offline = false;
+
+  /// The service could not be reached and no cached route covers the stops.
+  var _offlineUnavailable = false;
   var _loading = true;
   var _requestToken = 0;
   final _disposed = Completer<void>();
@@ -170,6 +173,7 @@ class _NavigationRouteConfirmScreenState
       _loading = true;
       _error = null;
       _offline = false;
+      _offlineUnavailable = false;
     });
     LatLng? start;
     try {
@@ -203,6 +207,8 @@ class _NavigationRouteConfirmScreenState
           _offline = true;
         } else {
           _error = error;
+          _offlineUnavailable =
+              error is ValhallaRouteException && error.unreachable;
         }
       });
     }
@@ -237,7 +243,11 @@ class _NavigationRouteConfirmScreenState
     if (error is CurrentLocationException) {
       return currentLocationFailureMessage(error);
     }
-    if (error is ValhallaRouteException) return error.message;
+    if (error is ValhallaRouteException) {
+      return _offlineUnavailable
+          ? '${error.message}\n没有可用的离线路线：可提前在计划页的「离线准备」中缓存这个片区。'
+          : error.message;
+    }
     return '路线加载失败，请检查定位和路径服务设置';
   }
 
@@ -760,7 +770,7 @@ class _OfflineRouteNotice extends StatelessWidget {
         const SizedBox(width: 6),
         Expanded(
           child: Text(
-            '无法连接路线服务，使用已缓存的离线路线。从当前位置到路线的一段为直线。',
+            '无法连接路线服务，已改用缓存的离线路线；走到道路前的一段按直线显示。',
             style: TextStyle(
               color: AppColors.textSecondary,
               fontSize: 13,

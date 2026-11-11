@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:latlong2/latlong.dart';
@@ -604,10 +605,6 @@ NavigationRoute? offlineRouteFromCache({
     Duration.zero,
     (sum, leg) => sum + leg.duration,
   );
-  if (shape.length < 2) {
-    // Already at the only stop.
-    shape.add(stops.last);
-  }
   return NavigationRoute(
     shape: List.unmodifiable(shape),
     maneuvers: List.unmodifiable(maneuvers),
@@ -620,72 +617,65 @@ NavigationRoute? offlineRouteFromCache({
 /// Walking speed used to estimate straight offline connectors.
 const _walkingMetersPerSecond = 1.3;
 
-({
+/// Closer than this to a cached leg, no straight connector is added.
+const _connectorMinMeters = 5.0;
+
+/// Valhalla's arrival maneuvers: destination, on the right, on the left.
+const _arrivalManeuverTypes = {4, 5, 6};
+
+/// Valhalla's "continue" maneuver.
+const _continueManeuverType = 8;
+
+typedef _OfflineLeg = ({
   List<LatLng> shape,
   List<NavigationManeuver> maneuvers,
   double distanceKm,
   Duration duration,
-})?
-_firstOfflineLeg(LatLng start, LatLng target, RouteLegCache cache) {
-  const distance = Distance();
-  NavigationManeuver straight(int end, double km) => NavigationManeuver(
-    type: 1,
-    instruction: '沿直线前往路线（离线）',
-    distanceKm: km,
-    beginShapeIndex: 0,
-    endShapeIndex: end,
-  );
+});
 
-  // Join the nearest cached leg that leads to the target.
-  ({CachedRouteLeg leg, int index, double meters})? best;
+_OfflineLeg? _firstOfflineLeg(
+  LatLng start,
+  LatLng target,
+  RouteLegCache cache,
+) {
+  const distance = Distance();
+
+  // Join the nearest cached leg that leads to the target, at the closest
+  // point of its path.
+  ({CachedRouteLeg leg, int segment, LatLng point, double meters})? best;
   for (final leg in cache.legsEndingAt(target)) {
-    for (var index = 0; index < leg.shape.length; index += 1) {
-      final meters = distance.as(LengthUnit.Meter, start, leg.shape[index]);
+    final shape = leg.shape;
+    for (var index = 0; index + 1 < shape.length; index += 1) {
+      final point = _closestOnSegment(start, shape[index], shape[index + 1]);
+      final meters = distance.as(LengthUnit.Meter, start, point);
       if (best == null || meters < best.meters) {
-        best = (leg: leg, index: index, meters: meters);
+        best = (leg: leg, segment: index, point: point, meters: meters);
       }
     }
   }
   final directMeters = distance.as(LengthUnit.Meter, start, target);
   if (best != null && best.meters < directMeters) {
-    final leg = best.leg;
-    final rest = leg.shape.sublist(best.index);
-    final restMeters = _pathMeters(rest);
-    final connectorKm = best.meters / 1000;
-    final shape = [start, ...rest];
-    final restManeuvers = [
-      for (final maneuver in leg.maneuvers)
-        if (maneuver.endShapeIndex > best.index)
-          NavigationManeuver(
-            type: maneuver.type,
-            instruction: maneuver.instruction,
-            distanceKm: maneuver.distanceKm,
-            beginShapeIndex:
-                (maneuver.beginShapeIndex - best.index).clamp(
-                  0,
-                  rest.length - 1,
-                ) +
-                1,
-            endShapeIndex: maneuver.endShapeIndex - best.index + 1,
-          ),
-    ];
     if (best.meters > offlineStraightConnectorMeters) return null;
-    final totalMeters = best.meters + restMeters;
-    return (
-      shape: shape,
-      maneuvers: [straight(1, connectorKm), ...restManeuvers],
-      distanceKm: totalMeters / 1000,
-      duration: Duration(
-        seconds: (totalMeters / _walkingMetersPerSecond).round(),
-      ),
+    return _joinCachedLeg(
+      start,
+      best.leg,
+      best.segment,
+      best.point,
+      best.meters,
     );
   }
   if (directMeters > offlineStraightConnectorMeters) return null;
   return (
     shape: [start, target],
     maneuvers: [
-      straight(1, directMeters / 1000),
       NavigationManeuver(
+        type: 1,
+        instruction: '直线前往目的地',
+        distanceKm: directMeters / 1000,
+        beginShapeIndex: 0,
+        endShapeIndex: 1,
+      ),
+      const NavigationManeuver(
         type: 4,
         instruction: '到达终点',
         distanceKm: 0,
@@ -697,6 +687,111 @@ _firstOfflineLeg(LatLng start, LatLng target, RouteLegCache cache) {
     duration: Duration(
       seconds: (directMeters / _walkingMetersPerSecond).round(),
     ),
+  );
+}
+
+/// [leg] from [point] (on its segment [segment]) to its end, reached from
+/// [start] by a straight connector unless already on it.
+_OfflineLeg _joinCachedLeg(
+  LatLng start,
+  CachedRouteLeg leg,
+  int segment,
+  LatLng point,
+  double connectorMeters,
+) {
+  final legShape = leg.shape;
+  // rest[0] is [point]; rest[k] is legShape[segment + k] for k >= 1, unless
+  // [point] is that vertex already.
+  final skipNext = point == legShape[segment + 1];
+  final rest = [point, ...legShape.skip(segment + (skipNext ? 2 : 1))];
+  final shift = skipNext ? 1 : 0;
+  final connector = connectorMeters >= _connectorMinMeters;
+  final offset = connector ? 1 : 0;
+  final shape = [if (connector) start, ...rest];
+  final last = shape.length - 1;
+  int toShape(int legIndex) =>
+      ((legIndex - segment - shift).clamp(0, rest.length - 1) + offset).clamp(
+        0,
+        last,
+      );
+
+  final maneuvers = <NavigationManeuver>[
+    if (connector)
+      NavigationManeuver(
+        type: 1,
+        instruction: '直线步行约 ${connectorMeters.round()} 米至道路',
+        distanceKm: connectorMeters / 1000,
+        beginShapeIndex: 0,
+        endShapeIndex: 1,
+      ),
+  ];
+  for (final maneuver in leg.maneuvers) {
+    final arrival = _arrivalManeuverTypes.contains(maneuver.type);
+    if (maneuver.endShapeIndex <= segment && !arrival) continue;
+    final begin = toShape(maneuver.beginShapeIndex);
+    final end = math.max(begin, toShape(maneuver.endShapeIndex));
+    // A maneuver started before the join point (or a turn right at it,
+    // reached by the connector) is relative to the cached route's own
+    // approach, not to where the walker comes from.
+    final begunBefore =
+        maneuver.beginShapeIndex < segment ||
+        (maneuver.beginShapeIndex == segment && point != legShape[segment]);
+    final turnAtJoin =
+        connector &&
+        maneuver.type != 1 &&
+        toShape(maneuver.beginShapeIndex) == offset;
+    final cut = !arrival && (begunBefore || turnAtJoin);
+    maneuvers.add(
+      NavigationManeuver(
+        type: cut ? _continueManeuverType : maneuver.type,
+        instruction: cut ? '沿道路继续前行' : maneuver.instruction,
+        distanceKm: cut
+            ? _pathMeters(shape.sublist(begin, end + 1)) / 1000
+            : maneuver.distanceKm,
+        beginShapeIndex: begin,
+        endShapeIndex: end,
+      ),
+    );
+  }
+  if (!maneuvers.any(
+    (maneuver) => _arrivalManeuverTypes.contains(maneuver.type),
+  )) {
+    maneuvers.add(
+      NavigationManeuver(
+        type: 4,
+        instruction: '到达终点',
+        distanceKm: 0,
+        beginShapeIndex: last,
+        endShapeIndex: last,
+      ),
+    );
+  }
+  final meters = _pathMeters(shape);
+  return (
+    shape: shape,
+    maneuvers: maneuvers,
+    distanceKm: meters / 1000,
+    duration: Duration(seconds: (meters / _walkingMetersPerSecond).round()),
+  );
+}
+
+/// The point of segment [a]–[b] closest to [p] (flat approximation, fine
+/// for the short segments of a walking path).
+LatLng _closestOnSegment(LatLng p, LatLng a, LatLng b) {
+  final scale = math.cos(a.latitude * math.pi / 180);
+  final dx = (b.longitude - a.longitude) * scale;
+  final dy = b.latitude - a.latitude;
+  final lengthSquared = dx * dx + dy * dy;
+  if (lengthSquared == 0) return a;
+  final t =
+      (((p.longitude - a.longitude) * scale) * dx +
+          (p.latitude - a.latitude) * dy) /
+      lengthSquared;
+  if (t <= 0) return a;
+  if (t >= 1) return b;
+  return LatLng(
+    a.latitude + (b.latitude - a.latitude) * t,
+    a.longitude + (b.longitude - a.longitude) * t,
   );
 }
 
