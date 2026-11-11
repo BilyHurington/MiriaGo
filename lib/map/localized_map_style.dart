@@ -6,6 +6,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 
+import 'map_style_store_stub.dart'
+    if (dart.library.io) 'map_style_store_io.dart'
+    as style_store;
 import 'synced_maplibre_layer.dart';
 
 /// Rewrites OpenFreeMap label expressions so the local script is shown first.
@@ -107,13 +110,26 @@ class LocalizedMapStyleCache {
   static Future<String> _defaultLoader(String style) async {
     final uri = Uri.tryParse(style);
     if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
-      final response = await http
-          .get(uri, headers: const {'Accept': 'application/json'})
-          .timeout(const Duration(seconds: 3));
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw StateError('style ${response.statusCode}');
+      try {
+        final response = await http
+            .get(uri, headers: const {'Accept': 'application/json'})
+            .timeout(const Duration(seconds: 3));
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          throw StateError('style ${response.statusCode}');
+        }
+        final source = utf8.decode(response.bodyBytes);
+        // Kept for the next time there is no connection.
+        unawaited(
+          style_store.storeMapStyle(style, source).catchError((Object _) {}),
+        );
+        return source;
+      } on Object {
+        final stored = await style_store
+            .readStoredMapStyle(style)
+            .catchError((Object _) => null);
+        if (stored != null) return stored;
+        rethrow;
       }
-      return utf8.decode(response.bodyBytes);
     }
     return rootBundle.loadString(style);
   }

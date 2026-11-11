@@ -58,8 +58,14 @@ Future<PilgrimagePlan> cacheFullReferenceImages({
   required ValueChangedProgress onProgress,
   AnitabiImageSource imageSource = AnitabiImageSource.auto,
   int maxConcurrent = 10,
+  Set<String>? pointIds,
+  bool Function()? isCancelled,
 }) async {
-  final points = pointsNeedingFullReferenceCache(plan.points);
+  final points = pointsNeedingFullReferenceCache(
+    pointIds == null
+        ? plan.points
+        : plan.points.where((point) => pointIds.contains(point.id)),
+  );
   if (points.isEmpty) {
     onProgress(const ReferenceFullCacheProgress(total: 0, done: true));
     return plan;
@@ -76,6 +82,9 @@ Future<PilgrimagePlan> cacheFullReferenceImages({
     items: points,
     maxConcurrent: maxConcurrent,
     task: (point, _) async {
+      if (isCancelled?.call() ?? false) {
+        return _FullReferenceCacheResult.failed(point.id);
+      }
       try {
         final path = await reference_image_cache.cacheReferenceFullImage(
           point,

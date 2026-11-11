@@ -653,17 +653,9 @@ void main() {
       find.byKey(const ValueKey('plan-action-cache-references')),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(ConfirmActionDialog), findsOneWidget);
-
-    final confirmButton = find
-        .descendant(
-          of: find.byType(AppDialogActionRow),
-          matching: find.byType(FilledButton),
-        )
-        .last;
-    await tester.tap(confirmButton);
-    await tester.pump();
-
+    // Opening the offline preparation closes the panel.
+    expect(find.byKey(const ValueKey('offline-prep-sheet')), findsOneWidget);
+    expect(find.text('离线准备'), findsWidgets);
     expect(find.byKey(const ValueKey('plan-actions-panel')), findsNothing);
   });
 

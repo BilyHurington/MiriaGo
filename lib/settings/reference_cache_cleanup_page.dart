@@ -5,15 +5,27 @@ import 'package:flutter/material.dart';
 import '../app_theme.dart';
 import '../data/pilgrimage_repository.dart';
 import '../data/reference_cache_cleanup.dart';
+import '../map/offline_map_regions.dart';
+import '../map/route_leg_cache.dart';
 import '../plan/pilgrimage_models.dart';
 import '../widgets/app_back_button.dart';
 import '../widgets/confirm_action_dialog.dart';
 import '../widgets/snackbar_helper.dart';
+import 'offline_data_cleanup_card.dart';
 
 class ReferenceCacheCleanupPage extends StatefulWidget {
-  const ReferenceCacheCleanupPage({required this.repository, super.key});
+  const ReferenceCacheCleanupPage({
+    required this.repository,
+    this.legCache,
+    this.offlineMapStore,
+    super.key,
+  });
 
   final PilgrimageRepository repository;
+
+  /// Replaced in tests.
+  final RouteLegCache? legCache;
+  final OfflineMapStore? offlineMapStore;
 
   @override
   State<ReferenceCacheCleanupPage> createState() =>
@@ -258,6 +270,11 @@ class _ReferenceCacheCleanupPageState extends State<ReferenceCacheCleanupPage> {
                     ],
                   ],
                 ),
+              ),
+              const SizedBox(height: 12),
+              OfflineDataCleanupCard(
+                legCache: widget.legCache,
+                mapStore: widget.offlineMapStore,
               ),
             ],
           );

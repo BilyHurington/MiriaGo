@@ -8,7 +8,6 @@ import '../app_theme.dart';
 import '../map/map_colors.dart';
 import '../data/pilgrimage_repository.dart';
 import '../widgets/auto_caching_reference_thumbnail.dart';
-import '../widgets/confirm_action_dialog.dart';
 import '../widgets/input_dialog.dart';
 import '../widgets/reference_thumbnail_stub.dart'
     if (dart.library.io) '../widgets/reference_thumbnail_io.dart';
@@ -20,7 +19,9 @@ import '../records/visit_record_detail_screen.dart';
 import '../map/map_marker_scale.dart';
 import '../map/map_tile_config.dart';
 import '../map/plan_route_layer.dart';
+import '../map/offline_map_regions.dart';
 import '../map/route_leg_cache.dart';
+import '../map/valhalla_route_client.dart';
 import '../map/map_location_tracker.dart';
 import '../utils/selected_item_order.dart';
 import 'add_points_screen.dart';
@@ -29,6 +30,8 @@ import 'plan_group_utils.dart';
 import 'plan_memo_screen.dart';
 import 'pilgrimage_models.dart';
 import 'pilgrimage_plan_controller.dart';
+import 'offline_prep.dart';
+import 'offline_prep_sheet.dart';
 import 'reference_cache_progress_dialog.dart';
 import 'reference_full_cache_runner.dart';
 import 'reference_image_status.dart';
@@ -45,6 +48,7 @@ class PlanScreen extends StatefulWidget {
     required this.onOpenImportExport,
     this.isActive = true,
     this.locationTracker,
+    this.offlineMapStore,
     super.key,
   });
 
@@ -58,6 +62,9 @@ class PlanScreen extends StatefulWidget {
   final VoidCallback onOpenImportExport;
   final bool isActive;
   final MapLocationTracker? locationTracker;
+
+  /// Where group maps are downloaded; replaced in tests.
+  final OfflineMapStore? offlineMapStore;
 
   @override
   State<PlanScreen> createState() => _PlanScreenState();
@@ -78,16 +85,24 @@ class _PlanScreenState extends State<PlanScreen>
   PilgrimagePlan? _seenCachedPlan;
   ReferenceCacheTask get _cacheTask =>
       ReferenceCacheTask.forPlan(widget.repository, controller.plan.id);
-  bool get _isCachingFullReferences => _cacheTask.isRunning;
+  OfflinePrepTask? _observedOfflineTask;
+  OfflinePrepTask get _offlineTask =>
+      OfflinePrepTask.forPlan(widget.repository, controller.plan.id);
+  bool get _isCachingFullReferences =>
+      _cacheTask.isRunning || _offlineTask.isRunning;
 
   void _onCacheChanged() {
-    final updated = _observedCacheTask?.updatedPlan;
-    if (mounted &&
-        updated != null &&
-        !identical(_seenCachedPlan, updated) &&
-        controller.plan.id == updated.id) {
-      _seenCachedPlan = updated;
-      controller.replacePlan(updated);
+    for (final updated in [
+      _observedCacheTask?.updatedPlan,
+      _observedOfflineTask?.updatedPlan,
+    ]) {
+      if (mounted &&
+          updated != null &&
+          !identical(_seenCachedPlan, updated) &&
+          controller.plan.id == updated.id) {
+        _seenCachedPlan = updated;
+        controller.replacePlan(updated);
+      }
     }
     if (mounted) setState(() {});
   }
@@ -151,6 +166,7 @@ class _PlanScreenState extends State<PlanScreen>
   @override
   void dispose() {
     _observedCacheTask?.removeListener(_onCacheChanged);
+    _observedOfflineTask?.removeListener(_onCacheChanged);
     _locationTracker.removeListener(_onLocationChanged);
     _locationTracker.dispose();
     _pointListController.dispose();
@@ -329,6 +345,10 @@ class _PlanScreenState extends State<PlanScreen>
     if (_observedCacheTask != _cacheTask) {
       _observedCacheTask?.removeListener(_onCacheChanged);
       _observedCacheTask = _cacheTask..addListener(_onCacheChanged);
+    }
+    if (_observedOfflineTask != _offlineTask) {
+      _observedOfflineTask?.removeListener(_onCacheChanged);
+      _observedOfflineTask = _offlineTask..addListener(_onCacheChanged);
     }
     final plan = controller.plan;
     final groups = planGroupBuckets(plan, controller.completedPointIds);
@@ -670,31 +690,29 @@ class _PlanScreenState extends State<PlanScreen>
   }
 
   Future<void> _handleReferenceCachePressed() async {
-    if (_isCachingFullReferences) {
+    if (_cacheTask.isRunning) {
+      // Started from the point manager; show its progress.
       await _cacheFullReferenceImages(startOnOpen: false);
       return;
     }
-
-    final points = pointsNeedingFullReferenceCache(controller.points);
-    if (points.isEmpty) {
-      _showSnackBar('当前计划没有需要缓存的参考图', kind: AppStatusBannerKind.warning);
-      return;
-    }
-
-    final confirmed = await showConfirmActionDialog(
-      context,
-      title: '缓存完整参考图',
-      message: '将缓存当前计划中 ${points.length} 张完整参考图，可能需要较长时间和网络流量。',
-      confirmLabel: '开始缓存',
-      notice: '建议在 Wi-Fi 环境下进行缓存',
-      emphasizedValues: ['${points.length} 张'],
-    );
-    if (!confirmed || !mounted) {
-      return;
-    }
     _collapsePlanActions();
-    await _cacheFullReferenceImages();
+    await showOfflinePrepSheet(
+      context: context,
+      task: _offlineTask,
+      services: OfflinePrepServices(
+        repository: widget.repository,
+        settings: settings,
+        routeClient: _offlineRouteClient,
+        legCache: RouteLegCache.instance,
+        mapStore: widget.offlineMapStore ?? MapLibreOfflineMapStore.instance,
+        pixelDensity: MediaQuery.devicePixelRatioOf(context),
+      ),
+      currentPlan: () => controller.plan,
+      planChanges: controller,
+    );
   }
+
+  static final _offlineRouteClient = ValhallaRouteClient();
 
   Future<void> _cacheFullReferenceImages({bool startOnOpen = true}) async {
     final planId = controller.plan.id;
@@ -840,7 +858,7 @@ class _PlanActionsPanel extends StatelessWidget {
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
             : const Icon(LucideIcons.cloudDownload, size: 20),
-        title: '缓存参考图',
+        title: '离线准备',
         onTap: onCacheReferences,
       ),
       _PlanActionItem(

@@ -310,7 +310,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               header: _SettingsCardHeader(
                 icon: LucideIcons.brushCleaning,
                 title: '清除缓存',
-                subtitle: '完整参考图缓存',
+                subtitle: kIsWeb ? '完整参考图缓存' : '完整参考图、离线路线与地图',
                 onTap: () => _pushDetail(
                   ReferenceCacheCleanupPage(repository: widget.repository),
                 ),
