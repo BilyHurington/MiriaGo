@@ -69,7 +69,9 @@ PilgrimagePoint? _pendingPointInGroupWalk({
   String? startGroupId,
   bool startAtFirstGroup = false,
 }) {
-  final groupIds = [for (final group in sortGroupsByPlanOrder(groups)) group.id];
+  final groupIds = [
+    for (final group in sortGroupsByPlanOrder(groups)) group.id,
+  ];
   final knownGroupIds = groupIds.toSet();
   // `null` is the ungrouped bucket; points of unknown groups also land there.
   final bucketIds = <String?>[...groupIds, null];

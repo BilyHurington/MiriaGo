@@ -154,10 +154,8 @@ class _PlanGroupManagerScreenState extends State<PlanGroupManagerScreen> {
   Future<void> _createGroup() async {
     final name = await showDialog<String>(
       context: context,
-      builder: (context) => const _PlanGroupNameDialog(
-        title: '新建片区',
-        confirmLabel: '创建',
-      ),
+      builder: (context) =>
+          const _PlanGroupNameDialog(title: '新建片区', confirmLabel: '创建'),
     );
     final trimmedName = name?.trim();
     if (trimmedName == null || trimmedName.isEmpty || !mounted) {

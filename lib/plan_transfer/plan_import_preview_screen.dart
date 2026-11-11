@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../map/route_leg_cache.dart';
 import '../app_theme.dart';
 import '../data/pilgrimage_repository.dart';
 import '../data/reference_asset_paths.dart';
@@ -13,11 +14,15 @@ class PlanImportPreviewScreen extends StatefulWidget {
   const PlanImportPreviewScreen({
     required this.importPackage,
     required this.repository,
+    this.routeLegCache,
     super.key,
   });
 
   final PlanImportPackage importPackage;
   final PilgrimageRepository repository;
+
+  /// Where imported walking legs go; replaced in tests.
+  final RouteLegCache? routeLegCache;
 
   @override
   State<PlanImportPreviewScreen> createState() =>
@@ -128,6 +133,18 @@ class _PlanImportPreviewScreenState extends State<PlanImportPreviewScreen> {
     );
   }
 
+  /// Walking legs the package brought along, for navigating offline.
+  Future<void> _keepRouteLegs() async {
+    final legs = _package.routeLegs;
+    final cache = widget.routeLegCache ?? RouteLegCache.instance;
+    if (legs.isEmpty || !cache.isSupported) return;
+    try {
+      await cache.putAll(legs);
+    } on Object catch (error) {
+      debugPrint('Imported route legs were not kept: $error');
+    }
+  }
+
   Future<void> _importSelected() async {
     setState(() => _importing = true);
     Map<String, String> restoredPaths = const {};
@@ -151,6 +168,7 @@ class _PlanImportPreviewScreenState extends State<PlanImportPreviewScreen> {
         visitRecords: restored.visitRecords,
       );
       committed = true;
+      await _keepRouteLegs();
       var finalizationFailed = false;
       if (restoredPaths is RestoredPlanImportAssets) {
         try {
@@ -321,6 +339,11 @@ class _StatsGrid extends StatelessWidget {
         _StatChip(label: '点位', value: '${importPackage.pointCount}'),
         _StatChip(label: '记录', value: '${importPackage.visitRecordCount}'),
         _StatChip(label: '资源', value: '${importPackage.totalAssetCount}'),
+        if (importPackage.routeLegs.isNotEmpty)
+          _StatChip(
+            label: '步行路线',
+            value: '${importPackage.routeLegs.length} 段',
+          ),
         if (importPackage.appVersion != null)
           _StatChip(label: '版本', value: importPackage.appVersion!),
         if (exportedAt != null)

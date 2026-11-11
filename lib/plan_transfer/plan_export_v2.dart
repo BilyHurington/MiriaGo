@@ -6,6 +6,7 @@ import 'package:archive/archive.dart';
 import '../app_version.dart';
 import '../data/anitabi_image_url.dart';
 import '../data/image_bytes.dart';
+import '../map/route_leg_cache.dart';
 import '../plan/pilgrimage_models.dart';
 import '../plan/reference_image_status.dart';
 import 'plan_export_asset_stub.dart'
@@ -67,6 +68,9 @@ enum PlanExportWarningType {
   final String key;
 }
 
+/// Walking legs inside a package, in [encodeRouteLegs] format.
+const planPackageRouteLegsFile = 'route_legs.json';
+
 Future<PlanExportV2Result> buildPlanExportV2Package({
   required PilgrimagePlan plan,
   required List<PilgrimageVisitRecord> visitRecords,
@@ -74,6 +78,7 @@ Future<PlanExportV2Result> buildPlanExportV2Package({
   DateTime? exportedAt,
   ExportNetworkBytesReader? networkBytesReader,
   PlanTransferCancellation? cancellation,
+  List<CachedRouteLeg> routeLegs = const [],
 }) async {
   final spool = PlanExportAssetSpool();
   try {
@@ -85,6 +90,7 @@ Future<PlanExportV2Result> buildPlanExportV2Package({
       networkBytesReader: networkBytesReader,
       cancellation: cancellation,
       spool: spool,
+      routeLegs: routeLegs,
     );
   } finally {
     // The worker has read every spooled file once encoding finished or was
@@ -101,6 +107,7 @@ Future<PlanExportV2Result> _buildPlanExportV2Package({
   required ExportNetworkBytesReader? networkBytesReader,
   required PlanTransferCancellation? cancellation,
   required PlanExportAssetSpool spool,
+  required List<CachedRouteLeg> routeLegs,
 }) async {
   final exportTime = exportedAt ?? DateTime.now();
   // Only file paths and small generated files live here on native platforms,
@@ -352,9 +359,15 @@ Future<PlanExportV2Result> _buildPlanExportV2Package({
         warnings: warnings,
         warningCounts: warningCounts,
         assetCounts: assetCounts,
+        routeLegCount: routeLegs.length,
       ),
     ),
   );
+  if (routeLegs.isNotEmpty) {
+    // Walking paths between the plan's stops, so the importer can navigate
+    // without fetching them again.
+    addString(planPackageRouteLegsFile, encodeRouteLegs(routeLegs));
+  }
   addString(
     'plan.json',
     _prettyJson(
@@ -404,6 +417,7 @@ Map<String, Object?> _manifestJson({
   required List<String> warnings,
   required Map<String, int> warningCounts,
   required Map<String, int> assetCounts,
+  required int routeLegCount,
 }) {
   return {
     'format': miriagoExportPackageFormat,
@@ -429,12 +443,14 @@ Map<String, Object?> _manifestJson({
       'visitPhotos': options.includeRecords,
       'gradedPhotos': options.includeRecords,
       'colorGradingParams': options.includeRecords,
+      'routeLegs': routeLegCount > 0,
     },
     'counts': {
       'works': plan.works.length,
       'groups': plan.groups.length,
       'points': plan.points.length,
       'visitRecords': records.length,
+      'routeLegs': routeLegCount,
     },
     'assetCounts': assetCounts,
     'warningCounts': warningCounts,

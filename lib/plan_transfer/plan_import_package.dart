@@ -7,6 +7,7 @@ import 'package:archive/archive.dart';
 import '../data/anitabi_image_url.dart';
 import '../data/image_bytes.dart';
 import '../data/reference_asset_paths.dart';
+import '../map/route_leg_cache.dart';
 import '../plan/pilgrimage_models.dart';
 import '../plan/reference_image_status.dart';
 import 'plan_export_v2.dart';
@@ -78,6 +79,7 @@ class PlanImportPackage {
     required this.appVersion,
     required this.schemaVersion,
     required this.exportMode,
+    this.routeLegs = const [],
   });
 
   final PlanImportPackageKind kind;
@@ -93,6 +95,9 @@ class PlanImportPackage {
   final String? appVersion;
   final int? schemaVersion;
   final String? exportMode;
+
+  /// Walking legs the package carries (see [planPackageRouteLegsFile]).
+  final List<CachedRouteLeg> routeLegs;
 
   bool get isLegacyJson => kind == PlanImportPackageKind.legacyJson;
 
@@ -142,6 +147,7 @@ class PlanImportPackage {
       appVersion: appVersion,
       schemaVersion: schemaVersion,
       exportMode: exportMode,
+      routeLegs: routeLegs,
     );
   }
 
@@ -394,7 +400,9 @@ PlanImportPackage readPlanImportPackageFromDownload(
   }
   final names = <String>{};
   for (final header in headers) {
-    if (!names.add(normalizeAssetPathSeparators(header.filename).toLowerCase())) {
+    if (!names.add(
+      normalizeAssetPathSeparators(header.filename).toLowerCase(),
+    )) {
       throw const FormatException('Ambiguous or unsupported ZIP entry.');
     }
   }
@@ -611,7 +619,10 @@ Map<String, Uint8List> _readBoundedZip(
         ![0, 0x8000, 0x4000].contains(mode)) {
       throw const FormatException('Ambiguous or unsupported ZIP entry.');
     }
-    final isJson = name == 'manifest.json' || name == 'plan.json';
+    final isJson =
+        name == 'manifest.json' ||
+        name == 'plan.json' ||
+        name == planPackageRouteLegsFile;
     if (header.uncompressedSize < 0) {
       throw const FormatException('Invalid ZIP size.');
     }
@@ -860,7 +871,24 @@ PlanImportPackage _readV2ZipPackage(
     appVersion: manifest['appVersion'] as String?,
     schemaVersion: (manifest['schemaVersion'] as num?)?.toInt(),
     exportMode: manifest['exportMode'] as String?,
+    routeLegs: _routeLegsFor(plan, archive[planPackageRouteLegsFile]),
   );
+}
+
+/// The package's legs that join stops of [plan]; others are not kept.
+List<CachedRouteLeg> _routeLegsFor(PilgrimagePlan plan, Uint8List? content) {
+  if (content == null) return const [];
+  final String source;
+  try {
+    source = utf8.decode(content);
+  } on FormatException {
+    return const [];
+  }
+  final keys = planRouteLegKeys(plan);
+  return [
+    for (final leg in decodeRouteLegs(source))
+      if (keys.contains(routeLegKey(leg.from, leg.to))) leg,
+  ];
 }
 
 RestoredPlanImportData applyRestoredAssetPaths({

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:file_selector/file_selector.dart' as file_selector;
 
+import '../map/route_leg_cache.dart';
 import '../app_theme.dart';
 import '../data/pilgrimage_repository.dart';
 import '../platform/platform_flags_stub.dart'
@@ -296,6 +297,18 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
     );
   }
 
+  /// Walking legs cached on this phone for the plan, shared with it.
+  Future<List<CachedRouteLeg>> _cachedRouteLegs() async {
+    final cache = RouteLegCache.instance;
+    if (!cache.isSupported) return const [];
+    try {
+      await cache.ensureLoaded().timeout(const Duration(seconds: 3));
+    } on Object {
+      return const [];
+    }
+    return planRouteLegs(widget.plan, cache);
+  }
+
   Future<void> _exportV2() async {
     await _runExport((generation) async {
       final exportedAt = DateTime.now();
@@ -340,6 +353,7 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
           options: options,
           exportedAt: exportedAt,
           cancellation: cancellation,
+          routeLegs: await _cachedRouteLegs(),
         );
       } on PlanTransferCancelledException {
         throw const _ExportAbortedException();

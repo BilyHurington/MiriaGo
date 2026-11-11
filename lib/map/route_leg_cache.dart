@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../plan/pilgrimage_models.dart';
 import '../plan/plan_group_utils.dart';
 import 'plan_route_layer.dart';
 import 'route_leg_store_stub.dart'
@@ -413,6 +414,41 @@ class _DefaultRouteLegStore implements RouteLegStore {
 
   @override
   Future<int> byteCount() => store.routeLegsByteCount();
+}
+
+/// The consecutive stop pairs of every group's walking route in [plan]
+/// (see [routeStopsForGroup]).
+Set<String> planRouteLegKeys(PilgrimagePlan plan) {
+  final groups = planGroupBuckets(plan, const {});
+  return {
+    for (var index = 0; index < groups.length; index += 1)
+      for (final (from, to) in routeLegPairs(routeStopsForGroup(groups, index)))
+        routeLegKey(from, to),
+  };
+}
+
+/// The cached legs [plan] uses, for sharing with its package.
+List<CachedRouteLeg> planRouteLegs(PilgrimagePlan plan, RouteLegCache cache) {
+  if (!cache.isSupported || !cache.isLoaded) return const [];
+  final groups = planGroupBuckets(plan, const {});
+  return [
+    for (var index = 0; index < groups.length; index += 1)
+      for (final (from, to) in routeLegPairs(routeStopsForGroup(groups, index)))
+        ?cache.leg(from, to),
+  ];
+}
+
+/// [legs] in the format of the cache file (also used in plan packages).
+String encodeRouteLegs(List<CachedRouteLeg> legs) => _encodeRouteLegs(legs);
+
+/// Legs read from [encodeRouteLegs]; empty when [source] is not such a
+/// file.
+List<CachedRouteLeg> decodeRouteLegs(String source) {
+  try {
+    return _decodeRouteLegs(source);
+  } on Object {
+    return const [];
+  }
 }
 
 /// Polyline6, the format Valhalla returns shapes in.
