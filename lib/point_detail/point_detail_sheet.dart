@@ -790,6 +790,7 @@ class _ReferenceColumn extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           GestureDetector(
+            key: const ValueKey('point-detail-reference-image'),
             onTap: () => ImageViewerScreen.show(
               context,
               filePath: point.referenceFullImagePath,
