@@ -1,6 +1,6 @@
 # MiriaGo Privacy Policy
 
-Last updated: October 1, 2026
+Last updated: November 10, 2026
 
 MiriaGo is an app for anime pilgrimage planning, location reference, camera-assisted shooting, visit record management, and local data import/export.
 
@@ -21,6 +21,7 @@ MiriaGo may store the following data locally:
 - Photos you take or import in the app.
 - Reference images or cached thumbnails used for comparison.
 - App settings such as theme and display preferences.
+- On phones, walking routes between the stops of your plans and map areas you download with "离线准备" (offline preparation), so that the map and navigation work without a connection. You can remove them on the cache cleanup page.
 - Imported or exported `.sjhplan` data packages and related resources when you choose to create, restore, or share them.
 
 Local storage does not mean every feature is offline. Features described below can send selected coordinates or resource requests to third-party services. Copies saved to a system photo library or another location may also be handled by that system's backup or synchronization settings.
@@ -47,11 +48,11 @@ Skipping location, disabling photo location, or failing to obtain a location mea
 
 MiriaGo may access third-party services or public data sources when you use related features:
 
-- Map tiles, map styles, and map attribution may be loaded from OpenFreeMap, OpenStreetMap, or a custom map service URL that you configure.
+- Map tiles, map styles, and map attribution may be loaded from OpenFreeMap, OpenStreetMap, or a custom map service URL that you configure. When you prepare a group for offline use on a phone with an OpenFreeMap style, the tiles, style, fonts, and icons covering the area around that group's points are downloaded from OpenFreeMap and stored on the device; the requested tiles reveal that area.
 - Reference images may be loaded from Anitabi image hosts, including the default image host or an alternate image host selected in settings.
 - Anime pilgrimage point/reference data may be imported from user-selected or supported sources such as Anitabi.
 - Work metadata may be searched or imported from Bangumi-related APIs when you choose to use those features.
-- In-app walking route previews and navigation use a Valhalla routing service, by default `https://valhalla1.openstreetmap.de`, or the service address you configure. Route requests send the start, destination, and intermediate stop coordinates. Rerouting can send your current position and the remaining stops. The connection-test button requests service status without sending route coordinates.
+- In-app walking route previews and navigation use a Valhalla routing service, by default `https://valhalla1.openstreetmap.de`, or the service address you configure. Route requests send the start, destination, and intermediate stop coordinates. Rerouting can send your current position and the remaining stops. The connection-test button requests service status without sending route coordinates. Preparing a group for offline use requests the walking routes between that group's consecutive stops (and from the previous group's last stop when it is close), sending those stop coordinates; the results are stored on the device. Without a connection, navigation uses these stored routes and sends nothing.
 - To keep the Anitabi service addresses current, MiriaGo can read a small configuration file published in the MiriaGo GitHub repository, from `raw.githubusercontent.com` or the jsDelivr CDN (`cdn.jsdelivr.net`, `fastly.jsdelivr.net`). This happens when Anitabi requests fail (at most 3 counted checks a day; while no source is reachable, at most one attempt every 10 minutes) or when you choose "立即检查" in settings, and can be switched off there. The request contains no plan or location data.
 - "从链接导入" downloads the plan file from the link you enter. For GitHub release or repository links, MiriaGo first asks the GitHub API (`api.github.com`) which files the release contains, then downloads the file you choose from GitHub. Downloads follow the redirects the server answers with (GitHub serves files from `*.githubusercontent.com`), but never to local network addresses. The desktop app performs this download through its own launcher. The link's server receives ordinary network information such as your IP address.
 - Links such as the route planner skill guide open GitHub in your browser, where GitHub's own policies apply.
@@ -67,7 +68,7 @@ These are local photo-library operations, not uploads to a MiriaGo server. Howev
 
 ## Import, Export, And Sharing
 
-MiriaGo can export plan packages, CSV files, comparison images, and related resources. Exported files may include local plan data, map coordinates, visit records, and photos or cached reference images depending on the options you choose.
+MiriaGo can export plan packages, CSV files, comparison images, and related resources. Exported files may include local plan data, map coordinates, visit records, and photos or cached reference images depending on the options you choose. Plan packages exported on a phone also include the walking routes cached for that plan's stops.
 
 MiriaGo does not automatically upload these exports. You control where exported files are saved or shared.
 
@@ -101,7 +102,7 @@ https://github.com/BilyHurington/MiriaGo/issues
 
 # MiriaGo 隐私政策
 
-最后更新：2026 年 10 月 1 日
+最后更新：2026 年 11 月 10 日
 
 MiriaGo 是一款用于动漫圣地巡礼计划、地图点位参考、拍摄辅助、巡礼记录整理以及本地数据导入导出的应用。
 
@@ -122,6 +123,7 @@ MiriaGo 可能会在本地保存以下数据：
 - 你在应用内拍摄或导入的照片。
 - 用于对照的参考图或缩略图缓存。
 - 主题、显示偏好等应用设置。
+- 在手机上，你的计划中相邻点位之间的步行路线，以及通过「离线准备」下载的片区地图，用于在没有网络时查看地图和导航。可在清除缓存页面删除。
 - 你主动创建、恢复或分享的 `.sjhplan` 数据包及相关资源。
 
 本地存储不代表所有功能都离线运行。下述功能可能将所选坐标或资源请求发送至第三方服务。保存到系统相册或其他位置的副本，也可能受到对应系统备份或同步设置的影响。
@@ -148,11 +150,11 @@ MiriaGo 可能请求以下系统权限：
 
 当你使用相关功能时，MiriaGo 可能会访问第三方服务或公共数据来源：
 
-- 地图瓦片、地图样式和地图署名信息可能来自 OpenFreeMap、OpenStreetMap，或你自行配置的自定义地图服务 URL。
+- 地图瓦片、地图样式和地图署名信息可能来自 OpenFreeMap、OpenStreetMap，或你自行配置的自定义地图服务 URL。在手机上使用 OpenFreeMap 样式进行「离线准备」时，会从 OpenFreeMap 下载片区点位周边区域的瓦片、样式、字体和图标并保存在设备上；所请求的瓦片会体现该区域范围。
 - 参考图可能来自 Anitabi 图片服务，包括默认图片源或你在设置中选择的备用图片源。
 - 动漫巡礼点位和参考图数据可能来自你选择或应用支持的数据源，例如 Anitabi。
 - 作品元数据可能在你使用相关功能时通过 Bangumi 相关 API 搜索或导入。
-- 应用内步行路线预览与导航使用 Valhalla 路线服务，默认地址为 `https://valhalla1.openstreetmap.de`，也可以使用你配置的服务地址。路线请求会发送起点、终点及途经点坐标；重新规划时可能发送当前位置及剩余站点。连接测试按钮仅请求服务状态，不发送路线坐标。
+- 应用内步行路线预览与导航使用 Valhalla 路线服务，默认地址为 `https://valhalla1.openstreetmap.de`，也可以使用你配置的服务地址。路线请求会发送起点、终点及途经点坐标；重新规划时可能发送当前位置及剩余站点。连接测试按钮仅请求服务状态，不发送路线坐标。「离线准备」会请求片区内相邻点位之间（以及与相距较近的上一片区最后一点之间）的步行路线，发送这些点位坐标，结果保存在设备上；没有网络时，导航使用这些已保存的路线，不发送任何请求。
 - 为保持 Anitabi 服务地址可用，MiriaGo 可能从 MiriaGo GitHub 仓库读取一个小型配置文件，来源为 `raw.githubusercontent.com` 或 jsDelivr CDN（`cdn.jsdelivr.net`、`fastly.jsdelivr.net`）。这会在 Anitabi 请求失败时（每天最多计 3 次；所有来源都无法连接时，最多每 10 分钟尝试一次）或你在设置中点击“立即检查”时进行，并可在设置中关闭。该请求不包含计划或位置数据。
 - “从链接导入”会从你输入的链接下载计划文件。对于 GitHub 发布或仓库链接，MiriaGo 会先向 GitHub API（`api.github.com`）查询该发布包含的文件，再从 GitHub 下载你选择的文件。下载会跟随服务器返回的跳转（GitHub 文件由 `*.githubusercontent.com` 提供），但不会跳转到局域网地址。桌面版通过其启动器完成下载。链接所在服务器可收到 IP 地址等常规网络信息。
 - 路线规划 Skill 使用说明等链接会在浏览器中打开 GitHub，适用 GitHub 自身的政策。
@@ -168,7 +170,7 @@ MiriaGo 可能请求以下系统权限：
 
 ## 导入、导出和分享
 
-MiriaGo 可以导出计划包、CSV 文件、对比图以及相关资源。根据你选择的导出选项，导出的文件可能包含本地计划数据、地图坐标、巡礼记录、照片或参考图缓存。
+MiriaGo 可以导出计划包、CSV 文件、对比图以及相关资源。根据你选择的导出选项，导出的文件可能包含本地计划数据、地图坐标、巡礼记录、照片或参考图缓存。在手机上导出的计划包还会包含该计划点位之间已缓存的步行路线。
 
 MiriaGo 不会自动上传这些导出文件。你可以自行控制导出文件保存或分享的位置。
 
