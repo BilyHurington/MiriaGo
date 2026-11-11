@@ -15,6 +15,7 @@ import 'current_location_resolver.dart';
 import 'in_app_navigation_screen.dart';
 import 'map_navigation_launcher.dart';
 import 'map_tile_config.dart';
+import 'route_leg_cache.dart';
 import 'valhalla_route_client.dart';
 
 const _endRouteRed = Color(0xFFFF3B30);
@@ -31,6 +32,7 @@ class NavigationRouteConfirmScreen extends StatefulWidget {
     this.routeClient,
     this.locationResolver,
     this.externalNavigationLauncher = const MapNavigationLauncher(),
+    this.routeLegCache,
     super.key,
   });
 
@@ -43,6 +45,9 @@ class NavigationRouteConfirmScreen extends StatefulWidget {
   final NavigationLocationResolver? locationResolver;
   final MapNavigationLauncher externalNavigationLauncher;
 
+  /// Cached walking legs used when the routing service cannot be reached.
+  final RouteLegCache? routeLegCache;
+
   static Route<void> route({
     required PilgrimagePoint point,
     required AppSettings settings,
@@ -53,6 +58,7 @@ class NavigationRouteConfirmScreen extends StatefulWidget {
     NavigationLocationResolver? locationResolver,
     MapNavigationLauncher externalNavigationLauncher =
         const MapNavigationLauncher(),
+    RouteLegCache? routeLegCache,
   }) {
     return MaterialPageRoute<void>(
       fullscreenDialog: true,
@@ -65,6 +71,7 @@ class NavigationRouteConfirmScreen extends StatefulWidget {
         routeClient: routeClient,
         locationResolver: locationResolver,
         externalNavigationLauncher: externalNavigationLauncher,
+        routeLegCache: routeLegCache,
       ),
     );
   }
@@ -80,6 +87,7 @@ class NavigationRouteConfirmScreen extends StatefulWidget {
     NavigationLocationResolver? locationResolver,
     MapNavigationLauncher externalNavigationLauncher =
         const MapNavigationLauncher(),
+    RouteLegCache? routeLegCache,
   }) {
     return Navigator.of(context).push<void>(
       route(
@@ -91,6 +99,7 @@ class NavigationRouteConfirmScreen extends StatefulWidget {
         routeClient: routeClient,
         locationResolver: locationResolver,
         externalNavigationLauncher: externalNavigationLauncher,
+        routeLegCache: routeLegCache,
       ),
     );
   }
@@ -125,6 +134,9 @@ class _NavigationRouteConfirmScreenState
   NavigationRoute? _route;
   LatLng? _start;
   Object? _error;
+
+  /// The route was built from cached legs (no routing service).
+  var _offline = false;
   var _loading = true;
   var _requestToken = 0;
   final _disposed = Completer<void>();
@@ -157,9 +169,11 @@ class _NavigationRouteConfirmScreenState
     setState(() {
       _loading = true;
       _error = null;
+      _offline = false;
     });
+    LatLng? start;
     try {
-      final start = _start ?? await _resolveLocation();
+      start = _start ?? await _resolveLocation();
       if (!mounted || requestToken != _requestToken) return;
       final route = await _routeClient.route(
         baseUrl: widget.settings.valhallaBaseUrl,
@@ -175,11 +189,39 @@ class _NavigationRouteConfirmScreenState
       return;
     } on Object catch (error) {
       if (!mounted || requestToken != _requestToken) return;
+      // No routing service (offline, or it failed): walk the cached legs.
+      final offline = start == null || error is! ValhallaRouteException
+          ? null
+          : await _offlineRoute(start, stops);
+      if (!mounted || requestToken != _requestToken) return;
       setState(() {
         _loading = false;
-        _error = error;
+        if (offline != null) {
+          _start = start;
+          _route = offline;
+          _offline = true;
+        } else {
+          _error = error;
+        }
       });
     }
+  }
+
+  Future<NavigationRoute?> _offlineRoute(
+    LatLng start,
+    List<PilgrimagePoint> stops,
+  ) async {
+    final cache = widget.routeLegCache ?? RouteLegCache.instance;
+    try {
+      await cache.ensureLoaded().timeout(const Duration(seconds: 3));
+    } on Object {
+      return null;
+    }
+    return offlineRouteFromCache(
+      start: start,
+      stops: [for (final stop in stops) stop.position],
+      cache: cache,
+    );
   }
 
   Future<LatLng> _resolveLocation() async {
@@ -313,31 +355,37 @@ class _NavigationRouteConfirmScreenState
                           ),
                         ),
                       ),
-                    ] else if (canChainZone) ...[
-                      _PrimaryZoneButton(
-                        onTap: () => _startNavigation(
-                          context,
-                          chainZone: true,
-                          resolvedStops: _resolvedStops,
+                    ] else ...[
+                      if (_offline) ...[
+                        _OfflineRouteNotice(),
+                        const SizedBox(height: 10),
+                      ],
+                      if (canChainZone) ...[
+                        _PrimaryZoneButton(
+                          onTap: () => _startNavigation(
+                            context,
+                            chainZone: true,
+                            resolvedStops: _resolvedStops,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 10),
-                      _SecondaryPointButton(
-                        onTap: () => _startNavigation(
-                          context,
-                          chainZone: false,
-                          resolvedStops: _resolvedStops,
+                        const SizedBox(height: 10),
+                        _SecondaryPointButton(
+                          onTap: () => _startNavigation(
+                            context,
+                            chainZone: false,
+                            resolvedStops: _resolvedStops,
+                          ),
                         ),
-                      ),
-                    ] else
-                      _PrimaryZoneButton(
-                        singlePoint: true,
-                        onTap: () => _startNavigation(
-                          context,
-                          chainZone: false,
-                          resolvedStops: _resolvedStops,
+                      ] else
+                        _PrimaryZoneButton(
+                          singlePoint: true,
+                          onTap: () => _startNavigation(
+                            context,
+                            chainZone: false,
+                            resolvedStops: _resolvedStops,
+                          ),
                         ),
-                      ),
+                    ],
                   ],
                 ),
               ),
@@ -387,8 +435,10 @@ class _NavigationRouteConfirmScreenState
         stops: stops,
         planController: widget.planController,
         initialRoute: route,
+        initialRouteOffline: _offline,
         initialLocation: _start!,
         routeClient: _routeClient,
+        routeLegCache: widget.routeLegCache,
       ),
     );
   }
@@ -696,4 +746,29 @@ List<PilgrimagePoint> _coordinateStops({
 
 String _stopChainLabel(List<PilgrimagePoint> stops) {
   return [for (final stop in stops) stop.name].join(' → ');
+}
+
+class _OfflineRouteNotice extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      key: const ValueKey('navigation-offline-route'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(LucideIcons.wifiOff, size: 16, color: AppColors.textSecondary),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            '无法连接路线服务，使用已缓存的离线路线。从当前位置到路线的一段为直线。',
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 13,
+              height: 1.4,
+              letterSpacing: 0,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }

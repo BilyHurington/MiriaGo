@@ -228,4 +228,118 @@ void main() {
     expect(cache.length, 0);
     expect(cache.isLoaded, isTrue);
   });
+
+  group('offline route from cached legs', () {
+    CachedRouteLeg leg(LatLng from, LatLng to) => CachedRouteLeg(
+      from: from,
+      to: to,
+      shape: [
+        from,
+        LatLng(from.latitude, from.longitude + 0.0005),
+        LatLng(to.latitude, to.longitude + 0.0005),
+        to,
+      ],
+      maneuvers: const [
+        NavigationManeuver(
+          type: 1,
+          instruction: 'Head east.',
+          distanceKm: 0.05,
+          beginShapeIndex: 0,
+          endShapeIndex: 1,
+        ),
+        NavigationManeuver(
+          type: 10,
+          instruction: 'Turn left.',
+          distanceKm: 0.2,
+          beginShapeIndex: 1,
+          endShapeIndex: 3,
+        ),
+      ],
+      distanceKm: 0.3,
+      duration: const Duration(minutes: 4),
+      cachedAt: DateTime(2026),
+    );
+
+    Future<RouteLegCache> cacheWith(List<CachedRouteLeg> legs) async {
+      final cache = RouteLegCache(storeOverride: _MemoryStore());
+      await cache.putAll(legs);
+      return cache;
+    }
+
+    test('joins the nearest cached leg, then follows the next ones', () async {
+      final cache = await cacheWith([
+        leg(a.position, b.position),
+        leg(b.position, c.position),
+      ]);
+      // Just east of the a→b leg's second point.
+      const start = LatLng(35.0001, 135.0008);
+      final route = offlineRouteFromCache(
+        start: start,
+        stops: [b.position, c.position],
+        cache: cache,
+      )!;
+      expect(route.shape.first, start);
+      expect(route.shape.last, c.position);
+      expect(route.legs, hasLength(2));
+      final first = route.legs.first;
+      expect(route.shape[first.endShapeIndex], b.position);
+      expect(route.legs.last.startShapeIndex, first.endShapeIndex);
+      expect(route.maneuvers.first.type, 1);
+      expect(route.maneuvers.first.instruction, contains('离线'));
+      for (final maneuver in route.maneuvers) {
+        expect(maneuver.endShapeIndex, lessThan(route.shape.length));
+        expect(
+          maneuver.beginShapeIndex,
+          lessThanOrEqualTo(maneuver.endShapeIndex),
+        );
+      }
+      // The second leg's own maneuvers come after the first leg's.
+      final second = route.legs.last;
+      expect(
+        route.maneuvers[second.firstManeuverIndex].beginShapeIndex,
+        second.startShapeIndex,
+      );
+    });
+
+    test('walks straight to a near first stop without a cached leg', () async {
+      final cache = await cacheWith(const []);
+      final route = offlineRouteFromCache(
+        start: a.position,
+        stops: [b.position],
+        cache: cache,
+      )!;
+      expect(route.shape, [a.position, b.position]);
+      expect(route.maneuvers.last.type, 4);
+      expect(route.legs.single.distanceKm, closeTo(0.22, 0.01));
+    });
+
+    test('gives up when a leg is missing or the start is far', () async {
+      final cache = await cacheWith([leg(a.position, b.position)]);
+      expect(
+        offlineRouteFromCache(
+          start: a.position,
+          stops: [b.position, c.position],
+          cache: cache,
+        ),
+        isNull,
+      );
+      expect(
+        offlineRouteFromCache(
+          start: far.position,
+          stops: [b.position],
+          cache: cache,
+        ),
+        isNull,
+      );
+      // Not loaded yet: nothing to walk.
+      expect(
+        offlineRouteFromCache(
+          start: a.position,
+          stops: [b.position],
+          cache: RouteLegCache(storeOverride: _MemoryStore()),
+        ),
+        isNull,
+      );
+    });
+  });
 }

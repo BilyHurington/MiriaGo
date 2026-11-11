@@ -242,6 +242,14 @@ class RouteLegCache extends ChangeNotifier {
 
   CachedRouteLeg? leg(LatLng from, LatLng to) => _legs[routeLegKey(from, to)];
 
+  /// Cached legs that end at [to] (any start).
+  Iterable<CachedRouteLeg> legsEndingAt(LatLng to) {
+    final suffix = '>${_coordinate(to)}';
+    return _legs.entries
+        .where((entry) => entry.key.endsWith(suffix))
+        .map((entry) => entry.value);
+  }
+
   /// The walking path for [PlanRouteLegLookup].
   List<LatLng>? path(LatLng from, LatLng to) => leg(from, to)?.shape;
 
@@ -387,4 +395,180 @@ Future<GroupRouteCacheResult> cacheGroupRouteLegs({
     cached: cached,
     error: error,
   );
+}
+
+/// Farthest straight walk accepted from the current position to the first
+/// target when no cached leg leads there; farther away the offline route is
+/// too rough and navigation reports the failure instead.
+const offlineStraightConnectorMeters = 2000.0;
+
+/// A walking route from [start] through [stops] built only from cached legs,
+/// for when the routing service cannot be reached. The first target is
+/// joined from [start] by a straight line to the nearest point of a cached
+/// leg that ends there (then that leg's remainder), or by a straight line
+/// when it is near; every later pair of stops needs its cached leg. Null
+/// when that is not possible.
+NavigationRoute? offlineRouteFromCache({
+  required LatLng start,
+  required List<LatLng> stops,
+  required RouteLegCache cache,
+}) {
+  if (stops.isEmpty || !cache.isSupported || !cache.isLoaded) return null;
+  final shape = <LatLng>[];
+  final maneuvers = <NavigationManeuver>[];
+  final legs = <NavigationLeg>[];
+
+  void addLeg(
+    List<LatLng> legShape,
+    List<NavigationManeuver> legManeuvers,
+    double distanceKm,
+    Duration duration,
+  ) {
+    final offset = shape.isEmpty ? 0 : shape.length - 1;
+    if (shape.isEmpty) {
+      shape.addAll(legShape);
+    } else {
+      shape.addAll(legShape.skip(1));
+    }
+    final firstManeuver = maneuvers.length;
+    for (final maneuver in legManeuvers) {
+      maneuvers.add(
+        NavigationManeuver(
+          type: maneuver.type,
+          instruction: maneuver.instruction,
+          distanceKm: maneuver.distanceKm,
+          beginShapeIndex: offset + maneuver.beginShapeIndex,
+          endShapeIndex: offset + maneuver.endShapeIndex,
+        ),
+      );
+    }
+    legs.add(
+      NavigationLeg(
+        startShapeIndex: offset,
+        endShapeIndex: shape.length - 1,
+        firstManeuverIndex: firstManeuver,
+        maneuverCount: maneuvers.length - firstManeuver,
+        distanceKm: distanceKm,
+        duration: duration,
+      ),
+    );
+  }
+
+  final first = _firstOfflineLeg(start, stops.first, cache);
+  if (first == null) return null;
+  addLeg(first.shape, first.maneuvers, first.distanceKm, first.duration);
+
+  for (var index = 1; index < stops.length; index += 1) {
+    final leg = cache.leg(stops[index - 1], stops[index]);
+    if (leg == null) return null;
+    addLeg(leg.shape, leg.maneuvers, leg.distanceKm, leg.duration);
+  }
+  final totalKm = legs.fold<double>(0, (sum, leg) => sum + leg.distanceKm);
+  final totalTime = legs.fold<Duration>(
+    Duration.zero,
+    (sum, leg) => sum + leg.duration,
+  );
+  if (shape.length < 2) {
+    // Already at the only stop.
+    shape.add(stops.last);
+  }
+  return NavigationRoute(
+    shape: List.unmodifiable(shape),
+    maneuvers: List.unmodifiable(maneuvers),
+    distanceKm: totalKm,
+    duration: totalTime,
+    legs: List.unmodifiable(legs),
+  );
+}
+
+/// Walking speed used to estimate straight offline connectors.
+const _walkingMetersPerSecond = 1.3;
+
+({
+  List<LatLng> shape,
+  List<NavigationManeuver> maneuvers,
+  double distanceKm,
+  Duration duration,
+})?
+_firstOfflineLeg(LatLng start, LatLng target, RouteLegCache cache) {
+  const distance = Distance();
+  NavigationManeuver straight(int end, double km) => NavigationManeuver(
+    type: 1,
+    instruction: '沿直线前往路线（离线）',
+    distanceKm: km,
+    beginShapeIndex: 0,
+    endShapeIndex: end,
+  );
+
+  // Join the nearest cached leg that leads to the target.
+  ({CachedRouteLeg leg, int index, double meters})? best;
+  for (final leg in cache.legsEndingAt(target)) {
+    for (var index = 0; index < leg.shape.length; index += 1) {
+      final meters = distance.as(LengthUnit.Meter, start, leg.shape[index]);
+      if (best == null || meters < best.meters) {
+        best = (leg: leg, index: index, meters: meters);
+      }
+    }
+  }
+  final directMeters = distance.as(LengthUnit.Meter, start, target);
+  if (best != null && best.meters < directMeters) {
+    final leg = best.leg;
+    final rest = leg.shape.sublist(best.index);
+    final restMeters = _pathMeters(rest);
+    final connectorKm = best.meters / 1000;
+    final shape = [start, ...rest];
+    final restManeuvers = [
+      for (final maneuver in leg.maneuvers)
+        if (maneuver.endShapeIndex > best.index)
+          NavigationManeuver(
+            type: maneuver.type,
+            instruction: maneuver.instruction,
+            distanceKm: maneuver.distanceKm,
+            beginShapeIndex:
+                (maneuver.beginShapeIndex - best.index).clamp(
+                  0,
+                  rest.length - 1,
+                ) +
+                1,
+            endShapeIndex: maneuver.endShapeIndex - best.index + 1,
+          ),
+    ];
+    if (best.meters > offlineStraightConnectorMeters) return null;
+    final totalMeters = best.meters + restMeters;
+    return (
+      shape: shape,
+      maneuvers: [straight(1, connectorKm), ...restManeuvers],
+      distanceKm: totalMeters / 1000,
+      duration: Duration(
+        seconds: (totalMeters / _walkingMetersPerSecond).round(),
+      ),
+    );
+  }
+  if (directMeters > offlineStraightConnectorMeters) return null;
+  return (
+    shape: [start, target],
+    maneuvers: [
+      straight(1, directMeters / 1000),
+      NavigationManeuver(
+        type: 4,
+        instruction: '到达终点',
+        distanceKm: 0,
+        beginShapeIndex: 1,
+        endShapeIndex: 1,
+      ),
+    ],
+    distanceKm: directMeters / 1000,
+    duration: Duration(
+      seconds: (directMeters / _walkingMetersPerSecond).round(),
+    ),
+  );
+}
+
+double _pathMeters(List<LatLng> path) {
+  const distance = Distance();
+  var meters = 0.0;
+  for (var index = 1; index < path.length; index += 1) {
+    meters += distance.as(LengthUnit.Meter, path[index - 1], path[index]);
+  }
+  return meters;
 }

@@ -6,6 +6,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:miriago/app_theme.dart';
 import 'package:miriago/map/navigation_route_confirm_screen.dart';
 import 'package:miriago/map/map_navigation_launcher.dart';
+import 'package:miriago/map/route_leg_cache.dart';
 import 'package:miriago/map/valhalla_route_client.dart';
 import 'package:miriago/plan/pilgrimage_models.dart';
 
@@ -255,6 +256,81 @@ void main() {
     expect(externalOpened, isTrue);
   });
 
+  testWidgets('without a route service, cached legs still navigate', (
+    tester,
+  ) async {
+    final store = _MemoryRouteLegStore();
+    final cache = RouteLegCache(storeOverride: store);
+    await cache.putAll([
+      CachedRouteLeg(
+        from: point.position,
+        to: lastPoint.position,
+        shape: [
+          point.position,
+          const LatLng(34.892, 135.8075),
+          lastPoint.position,
+        ],
+        maneuvers: const [
+          NavigationManeuver(
+            type: 10,
+            instruction: '向右转',
+            distanceKm: 0.5,
+            beginShapeIndex: 0,
+            endShapeIndex: 2,
+          ),
+        ],
+        distanceKm: 0.5,
+        duration: const Duration(minutes: 7),
+        cachedAt: DateTime(2026),
+      ),
+    ]);
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: FilledButton(
+              onPressed: () => NavigationRouteConfirmScreen.open(
+                context,
+                point: point,
+                settings: const AppSettings(),
+                groupName: '宇治站附近',
+                stops: const [point, lastPoint],
+                routeClient: _FailingRouteClient(),
+                routeLegCache: cache,
+                locationResolver: () async => const LatLng(34.887, 135.805),
+              ),
+              child: const Text('打开确认'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('打开确认'));
+    await tester.pumpAndSettle();
+    expect(find.text('测试路径服务不可用'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('navigation-offline-route')),
+      findsOneWidget,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey('navigation-route-confirm-zone')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('in-app-navigation-screen')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('in-app-navigation-offline')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('leaving before the location resolves requests no route', (
     tester,
   ) async {
@@ -340,4 +416,23 @@ class _CountingRouteClient extends ValhallaRouteClient {
       duration: const Duration(minutes: 10),
     );
   }
+}
+
+class _MemoryRouteLegStore implements RouteLegStore {
+  String? contents;
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  Future<String?> read() async => contents;
+
+  @override
+  Future<void> write(String value) async => contents = value;
+
+  @override
+  Future<void> delete() async => contents = null;
+
+  @override
+  Future<int> byteCount() async => contents?.length ?? 0;
 }

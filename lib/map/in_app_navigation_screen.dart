@@ -17,6 +17,7 @@ import '../plan/pilgrimage_plan_controller.dart';
 import '../plan/plan_group_utils.dart';
 import 'map_tile_config.dart';
 import 'navigation_progress.dart';
+import 'route_leg_cache.dart';
 import 'valhalla_route_client.dart';
 import 'map_location_tracker.dart';
 import 'navigation_heading.dart';
@@ -127,10 +128,12 @@ class InAppNavigationScreen extends StatefulWidget {
     required this.settings,
     required this.initialRoute,
     required this.initialLocation,
+    this.initialRouteOffline = false,
     this.groupName,
     this.stops = const [],
     this.planController,
     this.routeClient,
+    this.routeLegCache,
     this.locationStreamFactory,
     this.headingStreamFactory,
     this.preciseLocationCheck,
@@ -141,10 +144,16 @@ class InAppNavigationScreen extends StatefulWidget {
   final AppSettings settings;
   final NavigationRoute initialRoute;
   final LatLng initialLocation;
+
+  /// [initialRoute] was built from cached legs, not by the routing service.
+  final bool initialRouteOffline;
   final String? groupName;
   final List<PilgrimagePoint> stops;
   final PilgrimagePlanController? planController;
   final ValhallaRouteClient? routeClient;
+
+  /// Cached walking legs used when rerouting cannot reach the service.
+  final RouteLegCache? routeLegCache;
   final NavigationLocationStreamFactory? locationStreamFactory;
   final NavigationHeadingStreamFactory? headingStreamFactory;
   final NavigationPreciseLocationCheck? preciseLocationCheck;
@@ -154,10 +163,12 @@ class InAppNavigationScreen extends StatefulWidget {
     required AppSettings settings,
     required NavigationRoute initialRoute,
     required LatLng initialLocation,
+    bool initialRouteOffline = false,
     String? groupName,
     List<PilgrimagePoint> stops = const [],
     PilgrimagePlanController? planController,
     ValhallaRouteClient? routeClient,
+    RouteLegCache? routeLegCache,
     NavigationLocationStreamFactory? locationStreamFactory,
     NavigationHeadingStreamFactory? headingStreamFactory,
     NavigationPreciseLocationCheck? preciseLocationCheck,
@@ -169,10 +180,12 @@ class InAppNavigationScreen extends StatefulWidget {
         settings: settings,
         initialRoute: initialRoute,
         initialLocation: initialLocation,
+        initialRouteOffline: initialRouteOffline,
         groupName: groupName,
         stops: stops,
         planController: planController,
         routeClient: routeClient,
+        routeLegCache: routeLegCache,
         locationStreamFactory: locationStreamFactory,
         headingStreamFactory: headingStreamFactory,
         preciseLocationCheck: preciseLocationCheck,
@@ -186,10 +199,12 @@ class InAppNavigationScreen extends StatefulWidget {
     required AppSettings settings,
     required NavigationRoute initialRoute,
     required LatLng initialLocation,
+    bool initialRouteOffline = false,
     String? groupName,
     List<PilgrimagePoint> stops = const [],
     PilgrimagePlanController? planController,
     ValhallaRouteClient? routeClient,
+    RouteLegCache? routeLegCache,
     NavigationLocationStreamFactory? locationStreamFactory,
     NavigationHeadingStreamFactory? headingStreamFactory,
     NavigationPreciseLocationCheck? preciseLocationCheck,
@@ -200,10 +215,12 @@ class InAppNavigationScreen extends StatefulWidget {
         settings: settings,
         initialRoute: initialRoute,
         initialLocation: initialLocation,
+        initialRouteOffline: initialRouteOffline,
         groupName: groupName,
         stops: stops,
         planController: planController,
         routeClient: routeClient,
+        routeLegCache: routeLegCache,
         locationStreamFactory: locationStreamFactory,
         headingStreamFactory: headingStreamFactory,
         preciseLocationCheck: preciseLocationCheck,
@@ -340,6 +357,7 @@ class _InAppNavigationScreenState extends State<InAppNavigationScreen>
   late final ValhallaRouteClient _routeClient =
       widget.routeClient ?? ValhallaRouteClient();
   late NavigationRoute _navigationRoute = widget.initialRoute;
+  late bool _routeOffline = widget.initialRouteOffline;
   late List<LatLng> _route = _navigationRoute.shape;
   late List<double> _routeDistances = cumulativeRouteDistances(_route);
   late List<_PreviewStep> _steps = _stepsFor(
@@ -577,20 +595,41 @@ class _InAppNavigationScreenState extends State<InAppNavigationScreen>
     final version = ++_rerouteVersion;
     final targetId = _currentTarget.id;
     final targetIndex = _targetIndex;
+    final from = _currentLocation;
+    final stops = [for (final stop in _routeStops(targetIndex)) stop.position];
+    NavigationRoute route;
+    var offline = false;
     try {
-      final route = await _routeClient.route(
+      route = await _routeClient.route(
         baseUrl: widget.settings.valhallaBaseUrl,
-        locations: [
-          _currentLocation,
-          for (final stop in _activeStops.skip(_targetIndex)) stop.position,
-        ],
+        locations: [from, ...stops],
       );
-      if (!mounted ||
-          version != _rerouteVersion ||
-          targetId != _currentTarget.id) {
+    } on Object {
+      // No routing service: walk the cached legs, if any; otherwise keep the
+      // previous route visible, and another location update may retry later.
+      final cache = widget.routeLegCache ?? RouteLegCache.instance;
+      if (!cache.isLoaded) {
+        // Usually loaded by the confirm screen; a later retry can use it.
+        unawaited(cache.ensureLoaded());
         return;
       }
+      final cached = offlineRouteFromCache(
+        start: from,
+        stops: stops,
+        cache: cache,
+      );
+      if (cached == null) return;
+      route = cached;
+      offline = true;
+    }
+    if (!mounted ||
+        version != _rerouteVersion ||
+        targetId != _currentTarget.id) {
+      return;
+    }
+    {
       setState(() {
+        _routeOffline = offline;
         _navigationRoute = route;
         _route = route.shape;
         _routeDistances = cumulativeRouteDistances(_route);
@@ -602,8 +641,6 @@ class _InAppNavigationScreenState extends State<InAppNavigationScreen>
       });
       _userBrowsedStepsAt = null;
       _showStepPage(_stepIndex, animate: false);
-    } on Object {
-      // Keep the previous route visible; another location update may retry later.
     }
   }
 
@@ -847,6 +884,7 @@ class _InAppNavigationScreenState extends State<InAppNavigationScreen>
               child: _InstructionBanner(
                 chrome: chrome,
                 groupName: widget.groupName,
+                offline: _routeOffline,
                 steps: _steps,
                 controller: _stepController,
                 index: _stepIndex,
@@ -1103,6 +1141,7 @@ class _InstructionBanner extends StatelessWidget {
     required this.chrome,
     required this.steps,
     this.groupName,
+    this.offline = false,
     this.controller,
     this.index = 0,
     this.liveIndex,
@@ -1112,6 +1151,7 @@ class _InstructionBanner extends StatelessWidget {
 
   final _NavigationChrome chrome;
   final String? groupName;
+  final bool offline;
   final List<_PreviewStep> steps;
   final PageController? controller;
   final int index;
@@ -1160,6 +1200,31 @@ class _InstructionBanner extends StatelessWidget {
                         name: zoneName,
                         centered: true,
                       ),
+                    ),
+                  ),
+                if (offline)
+                  Padding(
+                    key: const ValueKey('in-app-navigation-offline'),
+                    padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          LucideIcons.wifiOff,
+                          size: 13,
+                          color: chrome.secondaryText,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          '离线路线',
+                          style: TextStyle(
+                            color: chrome.secondaryText,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 Padding(

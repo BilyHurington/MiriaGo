@@ -6,6 +6,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:miriago/app_theme.dart';
 import 'package:miriago/map/in_app_navigation_screen.dart';
+import 'package:miriago/map/route_leg_cache.dart';
 import 'package:miriago/map/valhalla_route_client.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:miriago/plan/pilgrimage_models.dart';
@@ -40,6 +41,7 @@ void main() {
     NavigationPreciseLocationCheck? preciseLocationCheck,
     NavigationRoute? route,
     LatLng? initialLocation,
+    RouteLegCache? routeLegCache,
   }) async {
     final selected = startPoint ?? point;
     await tester.binding.setSurfaceSize(const Size(390, 844));
@@ -59,6 +61,7 @@ void main() {
                         : (_) => headingStream,
                     point: selected,
                     routeClient: routeClient,
+                    routeLegCache: routeLegCache,
                     settings: settings,
                     initialRoute: route ?? _testRoute(selected, stops),
                     initialLocation: initialLocation ?? _testStart(selected),
@@ -639,6 +642,61 @@ void main() {
     expect(find.textContaining('终点: 京阪宇治站前'), findsOneWidget);
   });
 
+  testWidgets('without a route service, the next leg comes from the cache', (
+    tester,
+  ) async {
+    final next = point.copyWith(
+      id: 'next',
+      name: 'Next stop',
+      position: const LatLng(34.8910, 135.8090),
+    );
+    final cache = RouteLegCache(storeOverride: _MemoryRouteLegStore());
+    await cache.putAll([
+      CachedRouteLeg(
+        from: point.position,
+        to: next.position,
+        shape: [point.position, const LatLng(34.8902, 135.8082), next.position],
+        maneuvers: const [
+          NavigationManeuver(
+            type: 10,
+            instruction: '缓存的右转',
+            distanceKm: 0.2,
+            beginShapeIndex: 0,
+            endShapeIndex: 2,
+          ),
+        ],
+        distanceKm: 0.2,
+        duration: const Duration(minutes: 3),
+        cachedAt: DateTime(2026),
+      ),
+    ]);
+    final positions = StreamController<NavigationLocationSample>.broadcast(
+      sync: true,
+    );
+    await pumpScreen(
+      tester,
+      stops: [point, next],
+      locationStream: positions.stream,
+      routeClient: _OfflineRouteClient(),
+      routeLegCache: cache,
+    );
+    expect(
+      find.byKey(const ValueKey('in-app-navigation-offline')),
+      findsNothing,
+    );
+    positions.add(NavigationLocationSample(position: point.position));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('前往下一点'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('in-app-navigation-offline')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('缓存的右转'), findsWidgets);
+    await tester.pumpWidget(const SizedBox());
+    await positions.close();
+  });
+
   testWidgets('zone tour from a later point skips earlier stops', (
     tester,
   ) async {
@@ -1206,4 +1264,33 @@ Finder _metersLabelNear(LatLng from, LatLng to, {int tolerance = 3}) {
     if (match == null) return false;
     return (int.parse(match.group(1)!) - expected).abs() <= tolerance;
   });
+}
+
+class _OfflineRouteClient extends ValhallaRouteClient {
+  @override
+  Future<NavigationRoute> route({
+    required String baseUrl,
+    required List<LatLng> locations,
+  }) async {
+    throw const ValhallaRouteException('无法连接路径规划服务');
+  }
+}
+
+class _MemoryRouteLegStore implements RouteLegStore {
+  String? contents;
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  Future<String?> read() async => contents;
+
+  @override
+  Future<void> write(String value) async => contents = value;
+
+  @override
+  Future<void> delete() async => contents = null;
+
+  @override
+  Future<int> byteCount() async => contents?.length ?? 0;
 }
