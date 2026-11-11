@@ -95,14 +95,11 @@ void main() {
     expect(isSafeRelativeAssetPath(r'assets\visit_photos\写真.jpg'), isTrue);
   });
 
-  test('compressed byte limit is checked before parsing', () {
-    expect(
-      () => _read(
-        Uint8List(20),
-        limits: const PlanImportLimits(maxCompressedBytes: 10),
-      ),
-      throwsA(_limit('压缩包字节数', 20, 10)),
-    );
+  test('packages have no size limit', () {
+    // Over the former 4 MB JSON limit.
+    final memo = 'x' * (5 * 1024 * 1024);
+    final bytes = _zip(plan: {..._plan, 'memo': memo});
+    expect(_read(bytes).package.plan.memo, memo);
   });
   test('ZIP header collection is bounded, including ignored files', () {
     final bytes = _zip(
@@ -115,74 +112,23 @@ void main() {
       throwsA(_limit('ZIP 条目数', 3, 2)),
     );
   });
-  test('JSON and declared single-entry budgets report their own limit', () {
-    expect(
-      () => _read(_zip(), limits: const PlanImportLimits(maxJsonBytes: 10)),
-      throwsA(
-        isA<PlanImportLimitException>().having(
-          (e) => e.resource,
-          'resource',
-          'JSON 字节数',
-        ),
-      ),
-    );
-    expect(
-      () => _read(
-        _zip(assets: {'ignored.bin': Uint8List(2048)}),
-        limits: const PlanImportLimits(maxEntryBytes: 1024),
-      ),
-      throwsA(_limit('单文件解压字节数', 2048, 1024)),
-    );
-  });
-  test('forged ZIP sizes cannot bypass the actual streaming output budget', () {
+  test('forged ZIP sizes stop at the declared size', () {
     final bytes = _zip(assets: {'ignored.bin': Uint8List(8192)});
     _forgeLastSize(bytes, 1);
     expect(
-      () => _read(bytes, limits: const PlanImportLimits(maxEntryBytes: 1024)),
+      () => _read(bytes),
       throwsA(
-        isA<PlanImportLimitException>()
-            .having((e) => e.resource, 'resource', '单文件解压字节数')
-            .having((e) => e.actual, 'actual', greaterThan(1024)),
+        isA<FormatException>()
+            .having((e) => e.message, 'message', contains('Invalid ZIP size'))
+            .having((e) => e, 'type', isNot(isA<PlanImportLimitException>())),
       ),
     );
   });
-  test('total expanded quota counts ignored entries and real output', () {
-    final bytes = _zip(
-      assets: {
-        'ignored-a.bin': Uint8List(500),
-        'ignored-b.bin': Uint8List(500),
-      },
-    );
-    _forgeLastSize(bytes, 1);
-    expect(
-      () => _read(bytes, limits: const PlanImportLimits(maxExpandedBytes: 900)),
-      throwsA(
-        isA<PlanImportLimitException>()
-            .having((e) => e.resource, 'resource', '总解压字节数')
-            .having((e) => e.actual, 'actual', greaterThan(900)),
-      ),
-    );
-  });
-  test('exact compressed, entry, total and JSON boundaries are accepted', () {
+  test('exact entry count and pixel boundaries are accepted', () {
     final bytes = _zip(assets: {'assets/visit_photos/a.png': _image});
-    final archive = ZipDirectory()..read(InputMemoryStream(bytes));
-    final total = archive.fileHeaders.fold<int>(
-      0,
-      (n, f) => n + f.uncompressedSize,
-    );
-    final max = archive.fileHeaders
-        .map((f) => f.uncompressedSize)
-        .reduce((a, b) => a > b ? a : b);
     final result = _read(
       bytes,
-      limits: PlanImportLimits(
-        maxCompressedBytes: bytes.length,
-        maxEntries: 3,
-        maxEntryBytes: max,
-        maxExpandedBytes: total,
-        maxJsonBytes: max,
-        maxImagePixels: 1,
-      ),
+      limits: const PlanImportLimits(maxEntries: 3, maxImagePixels: 1),
     );
     expect(result.assetEntries, hasLength(1));
   });
@@ -242,10 +188,6 @@ void main() {
       jsonEncode({'format': 'miriago-plan', 'version': 1, 'plan': _plan}),
     );
     expect(_read(bytes).isLegacyJson, isTrue);
-    expect(
-      () => _read(bytes, limits: const PlanImportLimits(maxJsonBytes: 10)),
-      throwsA(isA<PlanImportLimitException>()),
-    );
   });
   test(
     'normalized aliases and case-folded duplicate ZIP paths are rejected',

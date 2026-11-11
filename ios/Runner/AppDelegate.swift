@@ -323,21 +323,6 @@ private func nativeCameraDisplayZoomMultiplier(for device: AVCaptureDevice) -> C
       }
     }
 
-    // Same limit as the Dart importer (PlanImportLimits.maxCompressedBytes)
-    // and Android; checked before copying so an oversized file is never
-    // duplicated.
-    if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-      size > maxIncomingPlanBytes
-    {
-      removeIfInInbox(url)
-      return .failure(
-        PlanFileCopyError(
-          code: "PLAN_FILE_TOO_LARGE",
-          message: "Plan file exceeds \(maxIncomingPlanBytes) bytes."
-        )
-      )
-    }
-
     do {
       let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent("incoming_plans", isDirectory: true)
@@ -453,8 +438,6 @@ private func nativeCameraDisplayZoomMultiplier(for device: AVCaptureDevice) -> C
     }
   }
 }
-
-private let maxIncomingPlanBytes = 128 * 1024 * 1024
 
 private struct PlanFileCopyError: Error {
   let code: String

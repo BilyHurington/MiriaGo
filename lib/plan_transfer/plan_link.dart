@@ -255,13 +255,7 @@ abstract class PlanLinkService {
   Future<void> sweep();
 }
 
-/// A download larger than [maxPlanLinkDownloadBytes].
-const planLinkTooLarge = PlanLinkException('文件超过 128 MB 上限，无法导入');
-
 const planLinkNotPublic = PlanLinkException('不支持本机或局域网地址');
-
-/// The largest download accepted, same as a picked plan file.
-int get maxPlanLinkDownloadBytes => const PlanImportLimits().maxCompressedBytes;
 
 PlanLinkException planLinkHttpError(int statusCode) => PlanLinkException(
   statusCode == 404

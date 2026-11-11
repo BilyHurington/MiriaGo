@@ -19,7 +19,6 @@ import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.provider.MediaStore
-import android.provider.OpenableColumns
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -30,12 +29,9 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
-private const val MAX_INCOMING_PLAN_BYTES = 128L * 1024 * 1024
 private const val INCOMING_PLAN_DIRECTORY = "incoming_plans"
 private const val GALLERY_PERMISSION_REQUEST_CODE = 0x5E1C
 private const val GALLERY_RELATIVE_DIRECTORY = "SeichiJunrei"
-
-private class PlanFileTooLargeException : IOException("Plan file exceeds the import size limit.")
 
 class MainActivity : FlutterActivity() {
     private var planFileChannel: MethodChannel? = null
@@ -468,8 +464,6 @@ class MainActivity : FlutterActivity() {
             var error: Pair<String, String>? = null
             try {
                 copied = copyPlanUriToCache(uri)
-            } catch (_: PlanFileTooLargeException) {
-                error = "PLAN_FILE_TOO_LARGE" to "Plan file exceeds $MAX_INCOMING_PLAN_BYTES bytes."
             } catch (e: Exception) {
                 error = "PLAN_FILE_COPY_FAILED" to (e.message ?: "Cannot read the plan file.")
             }
@@ -530,18 +524,6 @@ class MainActivity : FlutterActivity() {
     private fun incomingPlanDirectory(): File = File(cacheDir, INCOMING_PLAN_DIRECTORY)
 
     private fun copyPlanUriToCache(uri: Uri): File {
-        val declaredSize = try {
-            contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
-                ?.use { cursor ->
-                    if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
-                }
-        } catch (_: Exception) {
-            null
-        }
-        if (declaredSize != null && declaredSize > MAX_INCOMING_PLAN_BYTES) {
-            throw PlanFileTooLargeException()
-        }
-
         val directory = incomingPlanDirectory()
         if (!directory.isDirectory && !directory.mkdirs()) {
             throw IOException("Cannot create ${directory.absolutePath}.")
@@ -553,15 +535,9 @@ class MainActivity : FlutterActivity() {
             input.use { source ->
                 file.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
-                    var total = 0L
                     while (true) {
                         val read = source.read(buffer)
                         if (read < 0) break
-                        total += read
-                        // The provider's declared size can be missing or wrong.
-                        if (total > MAX_INCOMING_PLAN_BYTES) {
-                            throw PlanFileTooLargeException()
-                        }
                         output.write(buffer, 0, read)
                     }
                 }

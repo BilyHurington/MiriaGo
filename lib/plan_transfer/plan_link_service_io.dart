@@ -76,11 +76,6 @@ class _IoPlanLinkService implements PlanLinkService {
         throw planLinkHttpError(response.statusCode);
       }
       final total = response.contentLength;
-      final limit = maxPlanLinkDownloadBytes;
-      if (total != null && total > limit) {
-        await response.stream.listen(null).cancel();
-        throw planLinkTooLarge;
-      }
       sink = file.openWrite();
       var received = 0;
       onProgress?.call(0, total);
@@ -89,9 +84,6 @@ class _IoPlanLinkService implements PlanLinkService {
       )) {
         cancellation?.throwIfCancelled();
         received += chunk.length;
-        if (received > limit) {
-          throw planLinkTooLarge;
-        }
         sink.add(chunk);
         onProgress?.call(received, total);
       }
@@ -166,7 +158,7 @@ Future<PlanImportPackage> _readDownload(
   String sourceName,
   String? entryName,
 ) async {
-  final bytes = await readBoundedPlanImportStream(File(path).openRead());
+  final bytes = await readPlanImportStream(File(path).openRead());
   return readPlanImportPackageFromDownload(
     bytes,
     sourceName: sourceName,

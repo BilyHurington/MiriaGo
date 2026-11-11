@@ -215,24 +215,15 @@ class _ImportExportScreenState extends State<ImportExportScreen> {
       final PlanImportPackage importPackage;
       if (canReadPlanImportFromPath(file.path)) {
         // Native pickers hand over a local file: the worker isolate reads it
-        // (with the same size limit) instead of receiving a copy of up to
-        // 128 MiB from the UI isolate.
+        // instead of receiving a copy of the whole package from the UI
+        // isolate.
         importPackage = await readPlanImportPackageFromPath(
           file.path,
           sourceName: file.name,
           cancellation: cancellation,
         );
       } else {
-        const limits = PlanImportLimits();
-        final size = await file.length();
-        if (size > limits.maxCompressedBytes) {
-          throw PlanImportLimitException(
-            '压缩包字节数',
-            size,
-            limits.maxCompressedBytes,
-          );
-        }
-        final bytes = await readBoundedPlanImportStream(file.openRead());
+        final bytes = await readPlanImportStream(file.openRead());
         if (!mounted || cancellation.isCancelled) {
           return;
         }

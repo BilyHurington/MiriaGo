@@ -852,8 +852,9 @@ fn fetch_text(url: &str) -> Result<String, String> {
     String::from_utf8(body).map_err(|error| error.to_string())
 }
 
-/// Largest plan file downloaded from a link; the same as a picked file.
-const MAX_PLAN_DOWNLOAD_BYTES: u64 = 128 * 1024 * 1024;
+/// Memory reserved up front for a plan download of a declared size; the
+/// download itself has no size limit, like a picked file.
+const PLAN_DOWNLOAD_PREALLOCATION_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -928,10 +929,8 @@ fn download_plan_package_blocking(request: &DownloadPlanPackageRequest) -> Resul
         return Err(format!("request failed: {}", response.status()));
     }
     let total = response.content_length();
-    if total.is_some_and(|length| length > MAX_PLAN_DOWNLOAD_BYTES) {
-        return Err("response too large".to_string());
-    }
-    let mut body = Vec::with_capacity(total.unwrap_or(0).min(MAX_PLAN_DOWNLOAD_BYTES) as usize);
+    let mut body =
+        Vec::with_capacity(total.unwrap_or(0).min(PLAN_DOWNLOAD_PREALLOCATION_BYTES) as usize);
     let mut buffer = vec![0u8; 64 * 1024];
     loop {
         if plan_downloads()
@@ -945,9 +944,6 @@ fn download_plan_package_blocking(request: &DownloadPlanPackageRequest) -> Resul
             .map_err(|error| error.to_string())?;
         if read == 0 {
             break;
-        }
-        if (body.len() + read) as u64 > MAX_PLAN_DOWNLOAD_BYTES {
-            return Err("response too large".to_string());
         }
         body.extend_from_slice(&buffer[..read]);
         if let Some(progress) = plan_downloads().get_mut(&request.download_id) {

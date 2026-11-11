@@ -119,7 +119,7 @@ void main() {
     expect(imported.routeLegs, isEmpty);
   });
 
-  test('an oversized legs file is left out instead of failing', () async {
+  test('a large legs file is imported too', () async {
     final plan = await SamplePilgrimageRepository().loadActivePlan();
     final groups = planGroupBuckets(plan, const {});
     final pairs = [
@@ -157,22 +157,19 @@ void main() {
       routeLegs: legs,
     );
     final archive = ZipDecoder().decodeBytes(exported.bytes);
-    final sizes = {for (final file in archive.files) file.name: file.size};
-    final jsonLimit =
-        [
-          sizes['manifest.json']!,
-          sizes['plan.json']!,
-        ].reduce((a, b) => a > b ? a : b) +
-        1;
-    expect(sizes[planPackageRouteLegsFile]!, greaterThan(jsonLimit));
+    final manifest =
+        jsonDecode(utf8.decode(archive.findFile('manifest.json')!.content))
+            as Map<String, Object?>;
+    final count = (manifest['counts'] as Map)['routeLegs'] as int;
+    // Close to the 3 MB export cap, which leaves the rest of the legs out.
+    expect(count, greaterThan(0));
 
     final imported = readPlanImportPackageFromBytes(
       exported.bytes,
       sourceName: exported.fileName,
-      limits: PlanImportLimits(maxJsonBytes: jsonLimit),
     );
     expect(imported.package.plan.points, hasLength(plan.points.length));
-    expect(imported.routeLegs, isEmpty);
+    expect(imported.routeLegs, hasLength(count));
   });
 
   test('imported legs must join their stops', () {

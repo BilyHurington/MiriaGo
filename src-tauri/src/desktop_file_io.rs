@@ -10,9 +10,9 @@ use std::{
 use base64::{engine::general_purpose, Engine as _};
 
 pub(super) const MAX_ASSET_BYTES: usize = 64 * 1024 * 1024;
-// Keep these asset ceilings aligned with Dart's default PlanImportLimits.
+// Same file count as Dart's PlanImportLimits; like it, an imported package
+// has no size limit.
 const MAX_IMPORT_ASSETS: usize = 4096;
-const MAX_IMPORT_BYTES: usize = 256 * 1024 * 1024;
 const MAX_EXPORT_BYTES: usize = 512 * 1024 * 1024;
 
 pub(super) fn safe_asset_path(path: &str) -> Result<PathBuf, String> {
@@ -306,8 +306,8 @@ fn restore_assets(root: &Path, assets: HashMap<String, String>) -> Result<Restor
         root,
         assets,
         MAX_IMPORT_ASSETS,
-        MAX_ASSET_BYTES,
-        MAX_IMPORT_BYTES,
+        usize::MAX,
+        usize::MAX,
         |path, bytes| {
             let mut file = exclusive_file(path).map_err(|error| error.to_string())?;
             file.write_all(bytes)

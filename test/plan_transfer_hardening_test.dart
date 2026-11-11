@@ -273,11 +273,15 @@ void main() {
     });
 
     test('limit errors keep their type across the isolate boundary', () {
-      final oversized = Uint8List(4 * 1024 * 1024 + 1)
-        ..fillRange(0, 4 * 1024 * 1024 + 1, 0x20)
-        ..[0] = 0x7B;
+      final archive = Archive();
+      for (var i = 0; i <= const PlanImportLimits().maxEntries; i += 1) {
+        archive.addFile(ArchiveFile('f$i', 1, [0]));
+      }
       expect(
-        readPlanImportPackageInBackground(oversized, sourceName: 'big.json'),
+        readPlanImportPackageInBackground(
+          Uint8List.fromList(ZipEncoder().encode(archive)),
+          sourceName: 'many.sjhplan',
+        ),
         throwsA(isA<PlanImportLimitException>()),
       );
     });

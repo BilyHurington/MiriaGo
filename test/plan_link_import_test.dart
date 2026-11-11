@@ -271,14 +271,16 @@ void main() {
       );
     });
 
-    test('a plan inside a zip is limited like a picked file', () {
+    test('a plan inside a zip has no size limit', () {
+      // Not a plan, so it fails, but for its contents, not its size.
       expect(
         () => readPlanImportPackageFromDownload(
           _zip({'big.sjhplan': Uint8List(2048)}),
           sourceName: 'x.zip',
-          limits: const PlanImportLimits(maxCompressedBytes: 1024),
         ),
-        throwsA(isA<PlanImportLimitException>()),
+        throwsA(
+          allOf(isA<FormatException>(), isNot(isA<PlanImportLimitException>())),
+        ),
       );
     });
   });

@@ -16,21 +16,17 @@ import 'plan_transfer_background.dart';
 
 enum PlanImportPackageKind { legacyJson, miriagoZip }
 
+/// What an imported package may contain. There is deliberately no limit on
+/// its size: packages of any size are read (a large one needs memory for
+/// the package and its expanded files). Only the number of files and the
+/// pixels of each image (decoded in full when shown) are bounded.
 class PlanImportLimits {
   const PlanImportLimits({
-    this.maxCompressedBytes = 128 * 1024 * 1024,
     this.maxEntries = 4096,
-    this.maxEntryBytes = 64 * 1024 * 1024,
-    this.maxExpandedBytes = 256 * 1024 * 1024,
-    this.maxJsonBytes = 4 * 1024 * 1024,
     this.maxImagePixels = 40 * 1000 * 1000,
   });
 
-  final int maxCompressedBytes;
   final int maxEntries;
-  final int maxEntryBytes;
-  final int maxExpandedBytes;
-  final int maxJsonBytes;
   final int maxImagePixels;
 }
 
@@ -41,27 +37,6 @@ class PlanImportLimitException extends FormatException {
   final String resource;
   final num actual;
   final int limit;
-}
-
-void _checkExpandedBudget(
-  int size,
-  int previous,
-  bool isJson,
-  PlanImportLimits limits,
-) {
-  if (size > limits.maxEntryBytes) {
-    throw PlanImportLimitException('单文件解压字节数', size, limits.maxEntryBytes);
-  }
-  if (isJson && size > limits.maxJsonBytes) {
-    throw PlanImportLimitException('JSON 字节数', size, limits.maxJsonBytes);
-  }
-  if (size + previous > limits.maxExpandedBytes) {
-    throw PlanImportLimitException(
-      '总解压字节数',
-      size + previous,
-      limits.maxExpandedBytes,
-    );
-  }
 }
 
 class PlanImportPackage {
@@ -275,13 +250,6 @@ PlanImportPackage readPlanImportPackageFromBytes(
   PlanImportLimits limits = const PlanImportLimits(),
   bool Function()? isCancelled,
 }) {
-  if (bytes.length > limits.maxCompressedBytes) {
-    throw PlanImportLimitException(
-      '压缩包字节数',
-      bytes.length,
-      limits.maxCompressedBytes,
-    );
-  }
   if (_looksLikeZip(bytes)) {
     return _readV2ZipPackage(
       bytes,
@@ -295,13 +263,6 @@ PlanImportPackage readPlanImportPackageFromBytes(
   // of reporting it as an oversized JSON plan.
   if (!_looksLikeJsonObject(bytes)) {
     throw const FormatException('Not a MiriaGo plan package.');
-  }
-  if (bytes.length > limits.maxJsonBytes) {
-    throw PlanImportLimitException(
-      'JSON 字节数',
-      bytes.length,
-      limits.maxJsonBytes,
-    );
   }
   final package = PlanPackage.fromJsonString(utf8.decode(bytes));
   final planOnlyPackage = PlanPackage(
@@ -368,13 +329,6 @@ PlanImportPackage readPlanImportPackageFromDownload(
   PlanImportLimits limits = const PlanImportLimits(),
   bool Function()? isCancelled,
 }) {
-  if (bytes.length > limits.maxCompressedBytes) {
-    throw PlanImportLimitException(
-      '压缩包字节数',
-      bytes.length,
-      limits.maxCompressedBytes,
-    );
-  }
   if (!_looksLikeZip(bytes)) {
     return readPlanImportPackageFromBytes(
       bytes,
@@ -445,7 +399,7 @@ PlanImportPackage readPlanImportPackageFromDownload(
         ),
     ]);
   }
-  final inner = _readSinglePlanEntry(chosen, limits, checkCancellation);
+  final inner = _readSinglePlanEntry(chosen, checkCancellation);
   return readPlanImportPackageFromBytes(
     inner,
     sourceName: normalizeAssetPathSeparators(chosen.filename).split('/').last,
@@ -465,7 +419,6 @@ bool _isPlanArchiveEntryName(String name) {
 
 Uint8List _readSinglePlanEntry(
   ZipFileHeader header,
-  PlanImportLimits limits,
   void Function() checkCancellation,
 ) {
   final file = header.file!;
@@ -475,19 +428,12 @@ Uint8List _readSinglePlanEntry(
       header.uncompressedSize < 0) {
     throw const FormatException('Ambiguous or unsupported ZIP entry.');
   }
-  if (header.uncompressedSize > limits.maxCompressedBytes) {
-    throw PlanImportLimitException(
-      '计划文件字节数',
-      header.uncompressedSize,
-      limits.maxCompressedBytes,
-    );
-  }
-  // Sized up front (the size is checked above and verified below): growing
-  // by doubling would briefly hold several copies of a large plan.
-  final output = _CappedOutput(
-    limits.maxCompressedBytes,
-    checkCancellation,
+  // Sized up front (the size is verified below): growing by doubling would
+  // briefly hold several copies of a large plan.
+  final output = _DeclaredSizeOutput(
     header.uncompressedSize,
+    checkCancellation,
+    preallocate: true,
   );
   final input = file.getStream(decompress: false);
   if (header.compressionMethod == 8) {
@@ -503,17 +449,27 @@ Uint8List _readSinglePlanEntry(
   return content;
 }
 
-class _CappedOutput extends OutputMemoryStream {
-  _CappedOutput(this.limit, this.check, int expectedSize)
-    : super(size: expectedSize < 1024 ? 1024 : expectedSize);
+/// Collects one ZIP entry. Output beyond the size the entry declares means
+/// a corrupt or forged archive and stops at once, so such an entry cannot
+/// expand without bound; the import can also be cancelled meanwhile.
+class _DeclaredSizeOutput extends OutputMemoryStream {
+  _DeclaredSizeOutput(this.declared, this.check, {bool preallocate = false})
+    : super(
+        size: preallocate
+            ? declared.clamp(1024, _maxPreallocatedBytes)
+            : 1024,
+      );
 
-  final int limit;
+  /// A declared size is not trusted for more than this up front.
+  static const _maxPreallocatedBytes = 64 * 1024 * 1024;
+
+  final int declared;
   final void Function() check;
 
   void _reserve(int count) {
     check();
-    if (length + count > limit) {
-      throw PlanImportLimitException('计划文件字节数', length + count, limit);
+    if (length + count > declared) {
+      throw const FormatException('Invalid ZIP size or checksum.');
     }
   }
 
@@ -602,7 +558,6 @@ Map<String, Uint8List> _readBoundedZip(
   }
   final entries = <String, Uint8List>{};
   final names = <String>{};
-  var expanded = 0;
   for (final header in directory.fileHeaders) {
     checkCancellation();
     final file = header.file!;
@@ -626,17 +581,8 @@ Map<String, Uint8List> _readBoundedZip(
     if (header.uncompressedSize < 0) {
       throw const FormatException('Invalid ZIP size.');
     }
-    // Walking legs are optional: a file too large to read as JSON is left
-    // out rather than failing the whole package.
-    if (name == planPackageRouteLegsFile &&
-        header.uncompressedSize > limits.maxJsonBytes) {
-      continue;
-    }
-    _checkExpandedBudget(header.uncompressedSize, expanded, isJson, limits);
-    final output = _BoundedImportOutput(
-      limits,
-      expanded,
-      isJson,
+    final output = _DeclaredSizeOutput(
+      header.uncompressedSize,
       checkCancellation,
     );
     final input = file.getStream(decompress: false);
@@ -650,7 +596,6 @@ Map<String, Uint8List> _readBoundedZip(
         getCrc32(content) != header.crc32) {
       throw const FormatException('Invalid ZIP size or checksum.');
     }
-    expanded += content.length;
     if (isJson || isSafeRelativeAssetPath(name)) {
       entries[name] = content;
     }
@@ -688,38 +633,6 @@ class _LimitedZipHeaders extends ListBase<ZipFileHeader> {
       throw PlanImportLimitException('ZIP 条目数', length + 1, limit);
     }
     _values.add(value);
-  }
-}
-
-class _BoundedImportOutput extends OutputMemoryStream {
-  _BoundedImportOutput(this.limits, this.previous, this.isJson, this.check)
-    : super(size: 1024);
-  final PlanImportLimits limits;
-  final int previous;
-  final bool isJson;
-  final void Function() check;
-
-  void _reserve(int count) {
-    check();
-    _checkExpandedBudget(count + length, previous, isJson, limits);
-  }
-
-  @override
-  void writeByte(int value) {
-    _reserve(1);
-    super.writeByte(value);
-  }
-
-  @override
-  void writeBytes(List<int> bytes, {int? length}) {
-    _reserve(length ?? bytes.length);
-    super.writeBytes(bytes, length: length);
-  }
-
-  @override
-  void writeStream(InputStream stream) {
-    _reserve(stream.length);
-    super.writeStream(stream);
   }
 }
 

@@ -14,8 +14,8 @@ Future<PlanImportPackage> readPlanImportPackageFromPath(
   String? sourceName,
   PlanTransferCancellation? cancellation,
 }) {
-  // Reading, inflating and CRC-checking up to 256 MiB must not block the UI
-  // isolate, so the whole read happens in a worker isolate.
+  // Reading, inflating and CRC-checking a large package must not block the
+  // UI isolate, so the whole read happens in a worker isolate.
   return runPlanTransferTask(
     () => _readPlanImportPackageFromPath(path, sourceName),
     cancellation: cancellation,
@@ -30,13 +30,8 @@ Future<PlanImportPackage> _readPlanImportPackageFromPath(
   if (!await file.exists()) {
     throw FileSystemException('Plan package file does not exist.', path);
   }
-  const limits = PlanImportLimits();
-  final size = await file.length();
-  if (size > limits.maxCompressedBytes) {
-    throw PlanImportLimitException('压缩包字节数', size, limits.maxCompressedBytes);
-  }
   return readPlanImportPackageFromBytes(
-    await readBoundedPlanImportStream(file.openRead()),
+    await readPlanImportStream(file.openRead()),
     sourceName:
         sourceName ??
         (file.uri.pathSegments.isEmpty ? path : file.uri.pathSegments.last),

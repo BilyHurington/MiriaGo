@@ -1,24 +1,15 @@
 import 'package:flutter/services.dart';
 
-import 'plan_import_package.dart';
 
 /// Native failure while copying a plan file handed to the app by another app.
 class IncomingPlanFileException implements Exception {
   const IncomingPlanFileException(this.code, [this.message]);
 
-  static const tooLargeCode = 'PLAN_FILE_TOO_LARGE';
-
   final String code;
   final String? message;
 
-  bool get isTooLarge => code == tooLargeCode;
-
-  /// User-facing text, worded like [PlanImportLimitException].
-  String get userMessage => isTooLarge
-      ? '导入超限：计划文件超过 '
-            '${const PlanImportLimits().maxCompressedBytes ~/ (1024 * 1024)} MiB '
-            '上限。请拆分计划或减少打包图片后重试。'
-      : '计划文件导入失败';
+  /// User-facing text.
+  String get userMessage => '计划文件导入失败';
 
   @override
   String toString() => 'IncomingPlanFileException($code, $message)';

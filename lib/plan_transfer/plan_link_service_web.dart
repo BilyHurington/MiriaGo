@@ -113,9 +113,6 @@ Exception _launcherError(String message) {
   if (status != null) {
     return planLinkHttpError(int.parse(status));
   }
-  if (message.contains('response too large')) {
-    return planLinkTooLarge;
-  }
   if (message.contains('non-public') || message.contains('not allowed')) {
     return planLinkNotPublic;
   }
